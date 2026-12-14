@@ -1,0 +1,15 @@
+{
+  "name": "opencode-working-glow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bottom glow while an OpenCode Desktop session runs, turning red while a permission request waits. GUI-only plugin.",
+  "license": "MIT",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "gui-plugin"
+  ],
+  "scripts": {
+    "build": "bun build ./src/gui.ts --outfile ./gui-experimental.cjs --format cjs --target node --external solid-js --external @opencode/plugin/gui"
+  }
+}
