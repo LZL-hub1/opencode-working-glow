@@ -4,6 +4,11 @@
   "private": true,
   "description": "Bottom glow while an OpenCode Desktop session runs, turning red while a permission request waits. GUI-only plugin.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LZL-hub1/opencode-working-glow.git"
+  },
+  "homepage": "https://github.com/LZL-hub1/opencode-working-glow#readme",
   "keywords": [
     "opencode",
     "opencode-plugin",
