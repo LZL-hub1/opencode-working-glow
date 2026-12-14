@@ -20,7 +20,7 @@ This is an unofficial add-on. It is not affiliated with the OpenCode project. Th
 Clone the repository somewhere permanent:
 
 ```bash
-git clone https://github.com/YOUR_NAME/opencode-working-glow.git
+git clone https://github.com/LZL-hub1/opencode-working-glow.git
 ```
 
 Add the **absolute path of the cloned directory** to the `plugins` array in your OpenCode config (`~/.config/opencode/opencode.json`, on Windows `C:/Users/<you>/.config/opencode/opencode.json`). Use forward slashes and point to the folder, not to the `.cjs` file:
