@@ -1,0 +1,25 @@
+# opencode-working-glow（思考光晕）插件清单 — OpenCode 插件契约 1.21
+# OpenCode Desktop 2.6.0+ 的新 GUI 插件格式：插件根目录放本文件与 init.js。
+
+id = "opencode-working-glow"
+name = "思考光晕"
+version = "1.1.0"
+contract = "1.21"
+description = "会话运行时在窗口底部显示思考光晕，可在设置页调整颜色、亮度与大小。"
+license = "MIT"
+entry = "init.js"
+
+# 本插件不申请任何 capabilities（无 process / network 等特权能力）。
+
+# 声明的全局 store（宿主按名字自动持久化到 SQLite，重启/重载保持）
+[[stores]]
+name = "color"
+scope = "global"
+
+[[stores]]
+name = "brightness"
+scope = "global"
+
+[[stores]]
+name = "size"
+scope = "global"
