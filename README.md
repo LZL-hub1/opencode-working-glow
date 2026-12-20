@@ -56,12 +56,12 @@ OpenCode Desktop 的 GUI 插件：**当前窗口内任意会话**（包括后台
 
 ## 安装
 
-在 OpenCode 配置（Windows：`C:/Users/<你>/.config/opencode/opencode.json`）的 `plugins` 数组加入插件目录的**绝对路径**（指向 `plugin` 文件夹，用正斜杠）：
+在 OpenCode 配置（Windows：`C:/Users/<你>/.config/opencode/opencode.json`）的 `plugins` 数组加入插件目录的**绝对路径**（即包含 `plugin.toml` 的目录；从 Release zip 解压后就是最外层的 `opencode-working-glow/` 文件夹，用正斜杠）：
 
 ```json
 {
   "plugins": [
-    "D:/Opencode/Workshop/交付产品/opencode-思考光晕/plugin"
+    "C:/Users/<你的用户名>/.config/opencode/plugins/opencode-working-glow"
   ]
 }
 ```
