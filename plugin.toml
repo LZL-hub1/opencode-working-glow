@@ -3,9 +3,9 @@
 
 id = "opencode-working-glow"
 name = "思考光晕"
-version = "1.1.0"
+version = "1.2.0"
 contract = "1.21"
-description = "会话运行时在窗口底部显示思考光晕，可在设置页调整颜色、亮度与大小。"
+description = "当前窗口任意会话（含后台）运行时在窗口底部显示思考光晕：权限等待红色脉冲、提问等待浅红，支持呼吸/流光/多光带动态效果，可在设置页调整颜色、亮度、大小与效果。"
 license = "MIT"
 entry = "init.js"
 
@@ -22,4 +22,7 @@ scope = "global"
 
 [[stores]]
 name = "size"
+scope = "global"
+[[stores]]
+name = "effect"
 scope = "global"

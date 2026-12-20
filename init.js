@@ -1,20 +1,26 @@
 "use strict"
 
 /*
- * opencode-working-glow（思考光晕）— OpenCode Desktop 2.6.0+ 新 GUI 插件格式
+ * opencode-working-glow（思考光晕）v1.2.0 — OpenCode Desktop 2.6.0+ 新 GUI 插件格式
  *
  * 插件清单为同目录 plugin.toml（contract 1.21）；本文件是窗口半区入口（CommonJS）：
  *   module.exports = plugin.defineWindow((ctx) => { ... })
  *
  * 功能：
- *   - 当前会话运行（busy / waiting-permission）时，在窗口底部显示自下而上的光晕；
- *   - 权限请求等待（waiting-permission）时光晕固定变红 #FF3B30，不跟随自定义颜色；
- *   - 设置页（设置 › 思考光晕）可调整颜色、亮度（0–100%）与大小（50–150%），
+ *   - 当前窗口内任意会话（含后台运行、未打开标签页，跨已连接 server）任务进行期间，
+ *     窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏；
+ *   - 状态语义：busy=普通色；waiting-permission=固定红 #FF3B30 快节奏告警脉冲（D）；
+ *     waiting-question=固定浅红 #FF7A70（透明度 ×0.8，用用户选择的动效）；idle/error 隐藏；
+ *   - 动态效果用户可选（effect store）：breath 柔光呼吸（默认）/ flow 横向流光 / bands 多任务光带；
+ *   - 设置页（设置 › 思考光晕）可调整颜色、亮度（0–100%）、大小（50–150%）与动态效果，
  *     并提供自绘取色弹窗（2D 饱和度/明度取色区 + 色相条 + HEX/RGB 输入框）；
- *   - 三个全局 store（color / brightness / size）由宿主自动持久化（SQLite），重启后保持。
+ *   - 按当前主题背景自动做对比度补偿（渲染色与背景对比度 ≥3:1，store 保存值不变）；
+ *   - 四个全局 store（color / brightness / size / effect）由宿主自动持久化（SQLite）。
  *
  * 约束：只 require("@opencode/plugin") 与 require("@opencode/ui")；render 全部同步；
- * 无 DOM、无 setTimeout/setInterval、无网络/进程能力；所有颜色均为合法 #RRGGBB / #RRGGBBAA。
+ * 无 DOM、无浏览器定时器 API、无网络/进程能力；所有颜色均为合法 #RRGGBB / #RRGGBBAA。
+ * 淡入淡出与过渡动画只用宿主全局 task（task.delay / task.cancel，帧时钟，单位秒），
+ * 空闲时不保留任何挂起任务；reducedMotion 时全部动画停用（静态渐变）。
  */
 
 const plugin = require("@opencode/plugin")
@@ -23,16 +29,57 @@ const ui = require("@opencode/ui")
 // ---------- 常量 ----------
 
 const DEFAULT_COLOR = "#FF8A00" // 默认光晕颜色（橙），也是非法颜色输入的回退值
-const ALERT_COLOR = "#FF3B30" // 权限请求等待时的固定红色，不跟随自定义色
+const ALERT_COLOR = "#FF3B30" // 权限请求等待（waiting-permission）的固定红色，不跟随自定义色
+const QUESTION_COLOR = "#FF7A70" // 等待提问（waiting-question）的固定浅红，明显比告警红浅/亮
+const QUESTION_ALPHA = 0.8 // 等待提问态在正常基线之上再乘的不透明度系数
 const BASE_HEIGHT = 140 // size = 100% 时的光晕高度（逻辑像素）
 const BRIGHTNESS_DEFAULT = 100 // 亮度默认值（百分比）
 const SIZE_DEFAULT = 100 // 大小默认值（百分比）
 const SIZE_MIN = 50
 const SIZE_MAX = 150
 
+const EFFECT_DEFAULT = "breath" // 动态效果默认值
+const EFFECT_VALUES = ["breath", "flow", "bands"] // 合法动态效果
+
 // 渐变基线透明度（从底到顶 4 个色标）；brightness = 100% 时与旧版观感一致
 const LIGHT_BASELINE = [0.22, 0.14, 0.05, 0]
 const DARK_BASELINE = [0.20, 0.12, 0.04, 0]
+
+// 淡入淡出（presence 状态机）：总时长 0.24s，6 步，每步 0.04s
+const FADE_STEPS = 6
+const FADE_STEP_SECONDS = 0.04
+
+// 原生 loop 动画字符串（reducedMotion 时不使用）。
+// 宿主 parse_loop 规则：周期 <s> 必须是纯数字秒数（f64 可解析，不能带 "s" 单位后缀）；
+// blink 的最低不透明度 low 必须在 [0,1]。
+const LOOP_BREATH = "blink:4.4:0.62" // A：柔光呼吸，约 4.4 秒周期，最低 0.62 不透明度
+const LOOP_FLOW_BASE = "blink:5.2:0.72" // B：流光的底层轻微呼吸
+const LOOP_ALERT = "blink:1.4:0.45" // D：权限等待专用快节奏告警脉冲
+const FLOW_HIGHLIGHT_ALPHA = 0.16 // 流光高光带峰值不透明度（× 亮度 × 总 alpha）
+const FLOW_HIGHLIGHT_MIX = 0.55 // 高光带颜色向白色混合的比例
+
+// B：横向流光的高光带——窄竖向柔光条由宿主 task.delay 步进更新 offset.x，
+// 从窗口左边界外（-带宽）扫入，完全离开右边界（≥ 1920 + 带宽）后才重置循环。
+// 原生 slide 无法保证"屏外进、屏外出、重置无跳变"，故不用原生 loop。
+const FLOW_BAND_W = 280 // 高光带宽度（逻辑像素，240–320 区间）
+const FLOW_TRAVEL_END = 1920 + FLOW_BAND_W // 带左边缘到此值即完全出屏，随后重置到起点
+const FLOW_STEP_SECONDS = 0.06 // 步进间隔（约 16.7fps，在 12–20fps 区间内）
+const FLOW_STEP_PX = 40 // 每步位移；行程 (1920+2×280)/40 = 62 步 ≈ 3.7s 一圈
+const STATIC_FLOW_X = 360 // reducedMotion / 预览等静态场景的高光带位置（1000–1920 窗口内均可见）
+const PREVIEW_FLOW_X = 220 // 设置页预览卡内的静态高光带位置
+
+// F：多任务光带（按活跃会话数 1/2/3 条，硬上限 3），高度/透明度/呼吸周期错峰
+const BAND_SHAPES = [
+  { hMul: 1.0, aMul: 1.0, loop: "blink:3.6:0.62" },
+  { hMul: 0.66, aMul: 0.7, loop: "blink:4.4:0.55" },
+  { hMul: 0.42, aMul: 0.5, loop: "blink:5.2:0.48" },
+]
+const BAND_MAX = 3
+
+// 对比度补偿
+const CONTRAST_TARGET = 3.0 // 普通色 / 浅红的最低对比度
+const CONTRAST_TARGET_ALERT = 3.6 // 告警红目标略高，保证浅色主题下仍比等待提问浅红更深
+const CONTRAST_MID_LUMA = 0.179 // 向黑与向白可获对比度相等处的背景亮度；两方向均可行时按背景明暗选向
 
 // 取色弹窗几何
 const SV_W = 300
@@ -46,7 +93,7 @@ const SLIDER_KNOB = 14 // 设置页滑块轨道与钮
 
 const HUE_STOPS = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"]
 
-// ---------- 颜色纯函数（HEX / RGB / HSV）----------
+// ---------- 颜色纯函数（HEX / RGB / HSV / 亮度对比度）----------
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v
@@ -75,6 +122,15 @@ function parseHex(text) {
   if (t.charCodeAt(0) === 35) t = t.slice(1) // '#'
   if (!/^[0-9a-fA-F]{6}$/.test(t)) return null
   return [parseInt(t.slice(0, 2), 16), parseInt(t.slice(2, 4), 16), parseInt(t.slice(4, 6), 16)]
+}
+
+/** 解析 #RRGGBB / #RRGGBBAA（宿主 Theme.Resolve 返回 #RRGGBBAA）；8 位时取 RGB、忽略 alpha；非法返回 null。 */
+function parseHexLoose(text) {
+  if (typeof text !== "string") return null
+  let t = text.trim()
+  if (t.charCodeAt(0) === 35) t = t.slice(1) // '#'
+  if (/^[0-9a-fA-F]{8}$/.test(t)) return [parseInt(t.slice(0, 2), 16), parseInt(t.slice(2, 4), 16), parseInt(t.slice(4, 6), 16)]
+  return parseHex("#" + t)
 }
 
 /** 规范化为 #RRGGBB 大写；非法输入回退默认色。 */
@@ -142,9 +198,31 @@ function withAlpha(hex, alpha) {
   return ui.hex(hex + toHex2(clamp01(alpha) * 255))
 }
 
-/** 光晕渐变的 4 个色标（从底到顶）。 */
-function glowStops(baseHex, brightnessPct, dark) {
-  const b = clamp01(brightnessPct / 100)
+/** RGB 向白色混合（f=0 原色，f=1 纯白），用于流光高光带的浅色。 */
+function mixWhite(rgb, f) {
+  const t = clamp01(f)
+  return [byte(rgb[0] + (255 - rgb[0]) * t), byte(rgb[1] + (255 - rgb[1]) * t), byte(rgb[2] + (255 - rgb[2]) * t)]
+}
+
+// WCAG 相对亮度与对比度
+function srgbLinear(v) {
+  const c = v / 255
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+
+function relativeLuminance(rgb) {
+  return 0.2126 * srgbLinear(rgb[0]) + 0.7152 * srgbLinear(rgb[1]) + 0.0722 * srgbLinear(rgb[2])
+}
+
+function contrastRatio(lumaA, lumaB) {
+  const hi = Math.max(lumaA, lumaB)
+  const lo = Math.min(lumaA, lumaB)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+/** 光晕渐变的 4 个色标（从底到顶）；alphaMul 为总不透明度乘子（淡入淡出 / 等待提问 ×0.8 / 光带分层）。 */
+function glowStops(baseHex, brightnessPct, dark, alphaMul) {
+  const b = clamp01(brightnessPct / 100) * clamp01(typeof alphaMul === "number" ? alphaMul : 1)
   const baseline = dark ? DARK_BASELINE : LIGHT_BASELINE
   const stops = []
   for (let i = 0; i < baseline.length; i++) stops.push(withAlpha(baseHex, baseline[i] * b))
@@ -163,10 +241,12 @@ module.exports = plugin.defineWindow(function (ctx) {
   const Sessions = ctx.GetService("Sessions")
   const Theme = ctx.GetService("Theme")
   const Dialog = ctx.GetService("Dialog")
+  const App = ctx.GetService("App")
 
   const colorStore = Store.Value("color", DEFAULT_COLOR)
   const brightnessStore = Store.Value("brightness", BRIGHTNESS_DEFAULT)
   const sizeStore = Store.Value("size", SIZE_DEFAULT)
+  const effectStore = Store.Value("effect", EFFECT_DEFAULT)
 
   // 插件自己的重绘信号：所有界面改动都 Fire 它，渲染用 redraw.Version() 做 memo 版本。
   const redraw = ctx.CreateSignal()
@@ -192,26 +272,322 @@ module.exports = plugin.defineWindow(function (ctx) {
     return readNumber(sizeStore, SIZE_DEFAULT, SIZE_MIN, SIZE_MAX)
   }
 
-  // ---- 刷新：store / 会话 / 主题变化都触发重绘 ----
+  /** 动态效果读取：仅接受 breath/flow/bands，非法/缺失/非字符串一律回退 breath。 */
+  function readEffect() {
+    const raw = effectStore.Get()
+    return typeof raw === "string" && EFFECT_VALUES.indexOf(raw) >= 0 ? raw : EFFECT_DEFAULT
+  }
 
-  colorStore.Changed.Connect(function () {
+  // ---- 信号连接：store / 会话 / 主题 / reducedMotion 变化都触发重绘 ----
+
+  function connect(sig, fn) {
+    try {
+      if (sig && typeof sig.Connect === "function") sig.Connect(fn)
+    } catch (e) {
+      // 宿主缺少该信号时静默跳过，不影响其余功能
+    }
+  }
+
+  connect(colorStore.Changed, function () {
     redraw.Fire()
   })
-  brightnessStore.Changed.Connect(function () {
+  connect(brightnessStore.Changed, function () {
     redraw.Fire()
   })
-  sizeStore.Changed.Connect(function () {
+  connect(sizeStore.Changed, function () {
     redraw.Fire()
   })
-  Sessions.Changed.Connect(function () {
+  connect(effectStore.Changed, function () {
     redraw.Fire()
   })
-  Sessions.RoutedChanged.Connect(function () {
+  connect(Sessions.Changed, function () {
     redraw.Fire()
   })
-  Theme.Changed.Connect(function () {
+  connect(Sessions.RoutedChanged, function () {
     redraw.Fire()
   })
+  connect(Theme.Changed, function () {
+    compCache.clear() // 主题变了，补偿结果缓存全部失效
+    redraw.Fire()
+  })
+  connect(App && App.ReducedMotionChanged, function () {
+    redraw.Fire()
+  })
+
+  // ---- 会话状态聚合（当前窗口所有会话，含后台/未打开标签页）----
+
+  /** 当前窗口已知的全部会话；List 异常时回退为 [Routed()]（过滤空值）。 */
+  function listSessions() {
+    try {
+      const list = Sessions.List({ server: "*" })
+      if (Array.isArray(list)) {
+        const out = []
+        for (let i = 0; i < list.length; i++) if (list[i]) out.push(list[i])
+        return out
+      }
+    } catch (e) {
+      // 回退到 Routed
+    }
+    try {
+      const routed = Sessions.Routed()
+      return routed ? [routed] : []
+    } catch (e) {
+      return []
+    }
+  }
+
+  /** 按状态分类计数；idle/error 及其它情况一律不算活跃。 */
+  function aggregateSessions(list) {
+    let alertCount = 0
+    let questionCount = 0
+    let busyCount = 0
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]
+      if (!s) continue
+      const st = typeof s.status === "string" ? s.status : ""
+      if (st === "waiting-permission") alertCount++
+      else if (st === "waiting-question") questionCount++
+      else if (st === "busy" || (st === "" && s.busy === true)) busyCount++
+    }
+    return {
+      alertCount: alertCount,
+      questionCount: questionCount,
+      busyCount: busyCount,
+      activeCount: alertCount + questionCount + busyCount,
+    }
+  }
+
+  // ---- 主题背景与对比度补偿（只影响渲染色，store 保存值不变）----
+
+  function isDark(view) {
+    try {
+      return !!view.dark || Theme.IsDark() === true
+    } catch (e) {
+      return !!view.dark
+    }
+  }
+
+  /** 解析主题语义 token 的实际颜色（#RRGGBB / #RRGGBBAA）；异常返回 null。 */
+  function resolveThemeRgb(token) {
+    try {
+      const raw = Theme.Resolve(token)
+      if (typeof raw === "string") {
+        const rgb = parseHexLoose(raw)
+        if (rgb) return rgb
+      }
+    } catch (e) {
+      // 回退到 view.dark 推断
+    }
+    return null
+  }
+
+  /** 渲染背景：bg-base 的实际色；解析失败回退 view.dark 推断的近似色。 */
+  function backgroundRgb(view) {
+    const rgb = resolveThemeRgb("bg-base")
+    if (rgb) return rgb
+    return isDark(view) ? [17, 17, 17] : [244, 244, 244]
+  }
+
+  const compCache = new Map()
+
+  /**
+   * 补偿方向：按可达到的最大对比度选择——向黑极限 (bgL+0.05)/0.05，向白极限 1.05/(bgL+0.05)。
+   * 只有一侧能达到目标时选该侧（中等偏亮背景如 #B3B3B3 向白永远到不了 3:1，必须向黑）；
+   * 两侧都可行时按背景明暗选向（分界约 0.179，两方向极限相等处）。
+   */
+  function pickCompensationDirection(bgLuma, target) {
+    const maxBlack = (bgLuma + 0.05) / 0.05
+    const maxWhite = 1.05 / (bgLuma + 0.05)
+    const canBlack = maxBlack >= target
+    const canWhite = maxWhite >= target
+    if (canBlack && canWhite) return bgLuma >= CONTRAST_MID_LUMA
+    if (canBlack) return true
+    if (canWhite) return false
+    return maxBlack >= maxWhite // 目标过高时尽力逼近（本插件目标 ≤3.6 时不会发生）
+  }
+
+  /**
+   * 对比度补偿：实际渲染色与背景对比度不足 target 时，保持色相只调明度——
+   * 按可达到的最大对比度选定向黑（RGB 等比压暗）或向白（RGB 向白混合、降饱和度但保持色相）步进，
+   * 直到 ≥ target（纯黑在深色主题下也能被提亮到可见；高明度色在中等偏暗背景也能被提亮）。
+   * 已达标的颜色原样返回；store 中保存的颜色值绝不改动。
+   */
+  function compensateColor(hex, bg, target) {
+    const key = hex + "|" + rgbToHex(bg) + "|" + target
+    if (compCache.has(key)) return compCache.get(key)
+    let out = hex
+    const rgb = parseHex(hex) || parseHex(DEFAULT_COLOR)
+    const bgLuma = relativeLuminance(bg)
+    if (contrastRatio(relativeLuminance(rgb), bgLuma) < target) {
+      const toBlack = pickCompensationDirection(bgLuma, target)
+      let cur = [rgb[0], rgb[1], rgb[2]]
+      for (let i = 0; i < 64; i++) {
+        if (toBlack) {
+          cur = [cur[0] * 0.92, cur[1] * 0.92, cur[2] * 0.92]
+        } else {
+          cur = [cur[0] + (255 - cur[0]) * 0.08, cur[1] + (255 - cur[1]) * 0.08, cur[2] + (255 - cur[2]) * 0.08]
+        }
+        if (contrastRatio(relativeLuminance(cur), bgLuma) >= target) break
+      }
+      out = rgbToHex(cur)
+    }
+    if (compCache.size > 128) compCache.clear()
+    compCache.set(key, out)
+    return out
+  }
+
+  // ---- 淡入淡出 presence 状态机（宿主 task.delay 步进，0.24s / 6 步 / 0.04s）----
+
+  // presence: "hidden"（未挂载）| "fading-in" | "shown" | "fading-out"
+  let presence = "hidden"
+  let glowAlpha = 0 // 当前总不透明度（0-1）
+  let fadeSeq = 0 // 递增序号：使过期/被取消的回调失效
+  let fadeHandle = null // 当前挂起的 task.delay 句柄
+  let fadeSnapshot = null // 淡出期间的外观快照（颜色/效果/层数沿用淡出开始时的样子）
+  let lastShownAppearance = null // 最近一次活跃帧的外观；淡出开始时快照它，避免红色跳成橙色
+
+  function taskAvailable() {
+    return typeof task !== "undefined" && !!task && typeof task.delay === "function"
+  }
+
+  function hostDelay(seconds, fn) {
+    try {
+      return task.delay(seconds, fn)
+    } catch (e) {
+      return null
+    }
+  }
+
+  /** 取消挂起的淡入淡出任务（句柄 cancel + 序号失效，双保险）。 */
+  function cancelFadeTask() {
+    fadeSeq++
+    if (fadeHandle) {
+      if (typeof task !== "undefined" && !!task && typeof task.cancel === "function") {
+        try {
+          task.cancel(fadeHandle)
+        } catch (e) {
+          // 句柄已失效时忽略
+        }
+      }
+      fadeHandle = null
+    }
+  }
+
+  /** 立即隐藏并清空状态（brightness=0 / reducedMotion / task 不可用时）。 */
+  function forceHide() {
+    cancelFadeTask()
+    presence = "hidden"
+    glowAlpha = 0
+    fadeSnapshot = null
+  }
+
+  /** 从 from 到 to 的 6 步淡入/淡出；每步 Fire 重绘，完成时落定 presence。 */
+  function startFade(from, to) {
+    cancelFadeTask()
+    const seq = fadeSeq
+    let step = 0
+    const tick = function () {
+      if (seq !== fadeSeq) return // 已被新过渡取代，丢弃
+      step++
+      glowAlpha = clamp01(from + (to - from) * (step / FADE_STEPS))
+      if (step >= FADE_STEPS) {
+        presence = to >= 1 ? "shown" : "hidden"
+        if (to < 1) fadeSnapshot = null
+        fadeHandle = null
+      }
+      redraw.Fire()
+      if (step < FADE_STEPS) fadeHandle = hostDelay(FADE_STEP_SECONDS, tick)
+    }
+    fadeHandle = hostDelay(FADE_STEP_SECONDS, tick)
+  }
+
+  /**
+   * presence 状态机推进（在 glow 渲染的 Memo 内调用，版本变化时执行一次）。
+   * app 为当前实时外观；淡出开始时快照它，淡出期间沿用，避免红色跳成橙色。
+   */
+  function updatePresence(targetVisible, reduced, app) {
+    const animated = !reduced && taskAvailable()
+    if (targetVisible) {
+      if (presence === "hidden") {
+        fadeSnapshot = null
+        if (animated) {
+          presence = "fading-in"
+          glowAlpha = 0
+          startFade(0, 1)
+        } else {
+          presence = "shown"
+          glowAlpha = 1
+        }
+      } else if (presence === "fading-out") {
+        // 淡出中途再次活跃：从当前透明度反向淡入，外观切回实时状态
+        fadeSnapshot = null
+        if (animated) {
+          presence = "fading-in"
+          startFade(glowAlpha, 1)
+        } else {
+          presence = "shown"
+          glowAlpha = 1
+          cancelFadeTask()
+        }
+      } else if (presence === "fading-in" && !animated) {
+        presence = "shown"
+        glowAlpha = 1
+        cancelFadeTask()
+      }
+    } else {
+      if (presence === "shown" || presence === "fading-in") {
+        if (animated) {
+          presence = "fading-out"
+          fadeSnapshot = lastShownAppearance || app
+          startFade(glowAlpha, 0)
+        } else {
+          forceHide()
+        }
+      } else if (presence === "fading-out" && !animated) {
+        forceHide()
+      }
+    }
+  }
+
+  // ---- 横向流光扫描（task.delay 步进，仅 flow 可见且非 reducedMotion 时运行）----
+
+  let flowOffset = -FLOW_BAND_W // 高光带当前 x（左边缘）；起点完全在窗口左边界外
+  let flowSeq = 0 // 递增序号：取消/切换时使挂起回调失效
+  let flowHandle = null // 当前挂起的 task.delay 句柄
+  let flowRunning = false // 脚本是否在运行
+
+  /** 取消流光扫描任务（句柄 cancel + 序号失效，双保险）；幂等。重置扫描起点，重显时从左边界外重新扫入。 */
+  function stopFlow() {
+    flowSeq++
+    if (flowHandle) {
+      if (typeof task !== "undefined" && !!task && typeof task.cancel === "function") {
+        try {
+          task.cancel(flowHandle)
+        } catch (e) {
+          // 句柄已失效时忽略
+        }
+      }
+      flowHandle = null
+    }
+    flowRunning = false
+    flowOffset = -FLOW_BAND_W
+  }
+
+  /** 启动流光扫描步进（约 16.7fps，每步 +40px，约 3.7s 一圈）；幂等。 */
+  function startFlow() {
+    if (flowRunning) return
+    flowRunning = true
+    flowSeq++
+    const seq = flowSeq
+    const tick = function () {
+      if (seq !== flowSeq || !flowRunning) return // 已被取消/取代，丢弃
+      flowOffset += FLOW_STEP_PX
+      if (flowOffset >= FLOW_TRAVEL_END) flowOffset = -FLOW_BAND_W // 完全离开右边界后才重置（屏外，无跳变）
+      redraw.Fire()
+      flowHandle = hostDelay(FLOW_STEP_SECONDS, tick)
+    }
+    flowHandle = hostDelay(FLOW_STEP_SECONDS, tick)
+  }
 
   // ---- 取色弹窗状态（草稿不写 store，点「完成」才提交）----
 
@@ -327,17 +703,96 @@ module.exports = plugin.defineWindow(function (ctx) {
 
   // ---- 渲染辅助 ----
 
-  function isDark(view) {
-    try {
-      return !!view.dark || Theme.IsDark() === true
-    } catch (e) {
-      return !!view.dark
-    }
-  }
-
   /** 预览中的光晕颜色：弹窗打开时用草稿色，否则用 store 颜色。 */
   function previewBase(stored) {
     return pickerOpen && typeof previewColor === "string" && previewColor.length > 0 ? previewColor : stored
+  }
+
+  /**
+   * 当前外观（实时计算）：状态优先级 alert > question > normal（取色草稿仅在无告警/无提问时覆盖普通色），
+   * 颜色做主题对比度补偿；alert 固定单层 D 脉冲，其余用用户选择的 A/B/F 效果。
+   */
+  function computeAppearance(counts, previewing, bright, sz, view) {
+    let mode
+    let baseHex
+    if (counts.alertCount > 0) {
+      mode = "alert"
+      baseHex = ALERT_COLOR
+    } else if (counts.questionCount > 0) {
+      mode = "question"
+      baseHex = QUESTION_COLOR
+    } else {
+      mode = "normal"
+      baseHex = previewing && typeof previewColor === "string" && previewColor.length > 0 ? previewColor : readColor()
+    }
+    const bg = backgroundRgb(view)
+    const base = compensateColor(baseHex, bg, mode === "alert" ? CONTRAST_TARGET_ALERT : CONTRAST_TARGET)
+    const effect = mode === "alert" ? "alert" : readEffect()
+    let layerCount = 1
+    if (effect === "bands") layerCount = clamp(counts.activeCount, 1, BAND_MAX)
+    return {
+      mode: mode,
+      base: base,
+      effect: effect,
+      layerCount: layerCount,
+      h: glowHeight(sz),
+      bright: bright,
+      alphaMul: mode === "question" ? QUESTION_ALPHA : 1,
+      dark: isDark(view),
+    }
+  }
+
+  /**
+   * 由外观生成光晕层节点（同步、纯函数）。
+   * reduced 时不带任何 loop（静态渐变）；alpha 为 presence 当前总不透明度；
+   * flowX 为流光高光带的 x 位置（主光晕传脚本扫描的 flowOffset / 静态位置，预览卡传固定示意位置）。
+   */
+  function glowLayerNodes(app, reduced, alpha, flowX) {
+    const total = clamp01(app.alphaMul) * clamp01(alpha)
+    if (total <= 0) return []
+    const mk = function (key, hMul, aMul, loop) {
+      const props = {
+        key: key,
+        pin: { left: 0, right: 0, bottom: 0 },
+        h: Math.max(1, Math.round(app.h * hMul)),
+        gradient: glowStops(app.base, app.bright, app.dark, total * aMul),
+        angle: 0,
+      }
+      if (!reduced && loop) props.loop = loop
+      return ui.box(props)
+    }
+    if (app.effect === "alert") {
+      // D：权限等待专用，固定红 + 快节奏告警脉冲，单层
+      return [mk("glow-alert", 1, 1, LOOP_ALERT)]
+    }
+    if (app.effect === "flow") {
+      // B：底层轻微呼吸 + 一条窄竖向柔光高光带沿水平方向扫过（脚本步进更新 offset.x，非原生 loop）
+      const nodes = [mk("glow", 1, 1, LOOP_FLOW_BASE)]
+      const lightHex = rgbToHex(mixWhite(parseHex(app.base) || [255, 255, 255], FLOW_HIGHLIGHT_MIX))
+      const ha = FLOW_HIGHLIGHT_ALPHA * clamp01(app.bright / 100) * total
+      nodes.push(
+        ui.box({
+          key: "glow-flow",
+          pin: { left: 0, bottom: 0 },
+          w: FLOW_BAND_W,
+          h: app.h,
+          offset: { x: Math.round(typeof flowX === "number" ? flowX : STATIC_FLOW_X), y: 0 },
+          gradient: [withAlpha(lightHex, 0), withAlpha(lightHex, ha), withAlpha(lightHex, 0)],
+          angle: 90, // 左→右横向渐变：透→亮→透
+        })
+      )
+      return nodes
+    }
+    if (app.effect === "bands") {
+      // F：按活跃数 1/2/3 条光带，高度/透明度/呼吸周期错峰；reduced 时保留分档、无动画
+      const nodes = []
+      for (let i = 0; i < app.layerCount && i < BAND_SHAPES.length; i++) {
+        nodes.push(mk("glow-band-" + i, BAND_SHAPES[i].hMul, BAND_SHAPES[i].aMul, BAND_SHAPES[i].loop))
+      }
+      return nodes
+    }
+    // A：柔光呼吸（默认）
+    return [mk("glow", 1, 1, LOOP_BREATH)]
   }
 
   /**
@@ -385,39 +840,59 @@ module.exports = plugin.defineWindow(function (ctx) {
     at: "window.overlay",
     render: function (view) {
       return view.Memo("glow-layer", redraw.Version(), function () {
-        const session = Sessions.Routed()
-        const active =
-          !!session && (session.busy === true || session.status === "busy" || session.status === "waiting-permission")
-        const alert = !!session && session.status === "waiting-permission"
+        const bright = readBrightness()
+        if (bright === 0) {
+          // 用户主动关闭光晕：任何状态（包括权限等待、取色预览）都不渲染，并取消挂起任务
+          forceHide()
+          stopFlow()
+          return null
+        }
+        const counts = aggregateSessions(listSessions())
         const previewing = pickerOpen && typeof previewColor === "string" && previewColor.length > 0
-        if (!active && !previewing) return null
-        // 颜色优先级：取色预览 > 权限红 > 自定义色
-        const base = previewing ? previewColor : alert ? ALERT_COLOR : readColor()
-        const stops = glowStops(base, readBrightness(), isDark(view))
-        const h = glowHeight(readSize())
-        return ui.box({ w: "full", h: "full", key: "glow-layer" }, [
-          ui.box({ pin: { left: 0, right: 0, bottom: 0 }, h: h, gradient: stops, angle: 0, key: "glow" }),
-        ])
+        const targetVisible = counts.activeCount > 0 || previewing
+        const reduced = !!view.reducedMotion
+        const app = computeAppearance(counts, previewing, bright, readSize(), view)
+        if (targetVisible) lastShownAppearance = app
+        updatePresence(targetVisible, reduced, app)
+        if (presence === "hidden") {
+          stopFlow()
+          return null
+        }
+        // 淡出期间沿用淡出开始时的外观快照，避免颜色/层数跳变
+        const renderApp = presence === "fading-out" && fadeSnapshot ? fadeSnapshot : app
+        const flowX = reduced ? STATIC_FLOW_X : flowOffset
+        const nodes = glowLayerNodes(renderApp, reduced, glowAlpha, flowX)
+        // 流光扫描脚本：仅在渲染 flow、可见（有层）且非 reducedMotion 时运行；其余情况一律取消
+        if (renderApp.effect === "flow" && nodes.length > 0 && !reduced && taskAvailable()) {
+          startFlow()
+        } else {
+          stopFlow()
+        }
+        if (nodes.length === 0) return null
+        return ui.box({ w: "full", h: "full", key: "glow-layer" }, nodes)
       })
     },
   })
 
   // ---- 设置页 ----
 
-  function previewCard(view, base, bright, sz) {
+  /** 预览卡：surface-1 背景、按主题补偿、实时反映颜色/亮度/大小/当前效果（reduced 时静态）。 */
+  function previewCard(view, base, bright, sz, effect, reduced) {
+    const bg = resolveThemeRgb("surface-1") || backgroundRgb(view)
+    const comp = compensateColor(base, bg, CONTRAST_TARGET)
+    const app = {
+      mode: "normal",
+      base: comp,
+      effect: effect,
+      layerCount: effect === "bands" ? 2 : 1,
+      h: glowHeight(sz),
+      bright: bright,
+      alphaMul: 1,
+      dark: isDark(view),
+    }
     return ui.box(
       { key: "glow-preview", w: "full", h: 120, fill: "surface-1", border: "border-weak", radius: 8, clip: true },
-      [
-        ui.box(
-          {
-            key: "glow-preview-glow",
-            pin: { left: 0, right: 0, bottom: 0 },
-            h: glowHeight(sz),
-            gradient: glowStops(base, bright, isDark(view)),
-            angle: 0,
-          }
-        ),
-      ]
+      glowLayerNodes(app, reduced, 1, PREVIEW_FLOW_X)
     )
   }
 
@@ -478,25 +953,55 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
+  /** 动态效果行控件：ui.select（breath/flow/bands）+ 重置按钮。 */
+  function effectControl(view, value) {
+    return ui.row({ key: "glow-effect-controls", gap: 8, align: "center" }, [
+      ui.select({
+        key: "glow-effect-select",
+        value: value,
+        options: [
+          { value: "breath", label: "柔光呼吸" },
+          { value: "flow", label: "横向流光" },
+          { value: "bands", label: "多任务光带" },
+        ],
+        onChange: view.Handler(function (e) {
+          const v = e && typeof e.value === "string" ? e.value : ""
+          if (EFFECT_VALUES.indexOf(v) >= 0) effectStore.Set(v)
+        }),
+      }),
+      resetButton(value === EFFECT_DEFAULT, view.Handler(function () {
+        effectStore.Set(EFFECT_DEFAULT)
+      })),
+    ])
+  }
+
   ctx.AddSettingsPage({
     id: "working-glow",
     title: "思考光晕",
-    description: "调整会话运行时光晕的颜色、亮度和大小。",
+    description: "调整会话运行时光晕的颜色、亮度、大小与动态效果。",
     render: function (view) {
       return view.Memo("glow-settings", redraw.Version(), function () {
         const stored = readColor()
         const bright = readBrightness()
         const sz = readSize()
+        const effect = readEffect()
         const base = previewBase(stored)
         return ui.col({ key: "glow-settings-root", gap: 16, w: "full", maxW: 720 }, [
-          previewCard(view, base, bright, sz),
+          previewCard(view, base, bright, sz, effect, !!view.reducedMotion),
           ui.settingsList({ key: "glow-settings-list", w: "full" }, [
             ui.settingsRow(
-              { id: "glow-color", title: "光晕颜色", description: "权限请求等待时光晕固定显示红色，不跟随此颜色。" },
+              { id: "glow-color", title: "光晕颜色", description: "权限请求等待时光晕固定显示红色，等待提问固定浅红 #FF7A70，均不跟随此颜色；主题对比度补偿只影响渲染，不改变保存的颜色值。" },
               colorControl(view, stored)
             ),
-            ui.settingsRow({ id: "glow-brightness", title: "亮度", description: "0–100%" }, brightnessControl(view, bright)),
+            ui.settingsRow(
+              { id: "glow-brightness", title: "亮度", description: "0–100%；设为 0 时完全关闭光晕（包括权限等待与取色预览）。" },
+              brightnessControl(view, bright)
+            ),
             ui.settingsRow({ id: "glow-size", title: "大小", description: "50–150%" }, sizeControl(view, sz)),
+            ui.settingsRow(
+              { id: "glow-effect", title: "动态效果", description: "运行中光晕的动效；权限等待使用独立的红色告警脉冲，不受此项影响。" },
+              effectControl(view, effect)
+            ),
           ]),
         ])
       })
@@ -635,5 +1140,11 @@ module.exports = plugin.defineWindow(function (ctx) {
     onDismiss: function () {
       closePicker(false) // Esc / 点击外部：不写 store；closePicker 自身幂等
     },
+  })
+
+  // ---- 卸载/重载/禁用/关窗清理：取消全部挂起的宿主任务，保证零残留 ----
+  connect(ctx.Disposing, function () {
+    forceHide() // 取消淡入淡出任务
+    stopFlow() // 取消流光扫描任务
   })
 })
