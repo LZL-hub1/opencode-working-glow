@@ -89,7 +89,7 @@ OpenCode Desktop 的 GUI 插件：**当前窗口内任意会话**（包括后台
 
 ## 验证
 
-- CLI：`opencode-cli.exe api plugin.list` 应列出 `opencode-working-glow`，返回 `"features":{"gui":true}`。
+- CLI：`opencode plugin list` 应列出 `opencode-working-glow`，状态为已加载/启用（GUI 插件）；`opencode plugin check` 用于检查包插件更新，本地目录插件会被跳过。
 - 设置 → 「思考光晕」页面能打开，预览区与四个控件可用；预览卡实时反映颜色、亮度、大小与当前效果。
 - 让任意会话跑一轮任务（可放到后台标签页）：窗口底部约 0.24 秒淡入光晕；触发一次权限请求：光晕变红并快节奏脉冲；有会话等待提问：光晕变浅红；全部任务结束：光晕淡出后消失。
 - 切换浅色/深色主题：光晕颜色自动做对比度补偿；修改任意设置后重启桌面端：设置保持（SQLite 持久化）。
