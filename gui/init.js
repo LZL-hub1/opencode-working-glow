@@ -1,9 +1,9 @@
 "use strict"
 
 /*
- * opencode-working-glow（思考光晕）v1.2.0 — OpenCode Desktop 2.6.0+ 新 GUI 插件格式
+ * opencode-working-glow（思考光晕）v1.3.0 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
  *
- * 插件清单为同目录 plugin.toml（contract 1.21）；本文件是窗口半区入口（CommonJS）：
+ * 插件清单为同目录 plugin.toml（contract 1.22）；本文件是窗口半区入口（CommonJS）：
  *   module.exports = plugin.defineWindow((ctx) => { ... })
  *
  * 功能：
