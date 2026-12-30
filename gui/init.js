@@ -251,6 +251,9 @@ module.exports = plugin.defineWindow(function (ctx) {
   // 插件自己的重绘信号：所有界面改动都 Fire 它，渲染用 redraw.Version() 做 memo 版本。
   const redraw = ctx.CreateSignal()
 
+  // 独立的流光位移信号：每帧只 Fire 它，仅重算流光层（不触发会话轮询 / 外观重算）。
+  const flowSignal = ctx.CreateSignal()
+
   // ---- 读取（带兜底与夹紧）----
 
   function readColor() {
@@ -613,7 +616,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       if (seq !== flowSeq || !flowRunning) return // 已被取消/取代，丢弃
       flowOffset += FLOW_STEP_PX
       if (flowOffset >= FLOW_TRAVEL_END) flowOffset = -FLOW_BAND_W // 完全离开右边界后才重置（屏外，无跳变）
-      redraw.Fire()
+      flowSignal.Fire() // 只更新流光层，不重算会话 / 外观
       flowHandle = hostDelay(FLOW_STEP_SECONDS, tick)
     }
     flowHandle = hostDelay(FLOW_STEP_SECONDS, tick)
@@ -870,6 +873,8 @@ module.exports = plugin.defineWindow(function (ctx) {
     id: "glow",
     at: "window.overlay",
     render: function (view) {
+      // 第一层 Memo：只在 redraw（store / 会话 / 主题 / reducedMotion）变化时重算会话计数与外观，
+      // 避免流光的每帧位移都去 Sessions.List。
       return view.Memo("glow-layer", redraw.Version(), function () {
         const bright = readBrightness()
         if (bright === 0) {
@@ -891,16 +896,16 @@ module.exports = plugin.defineWindow(function (ctx) {
         }
         // 淡出期间沿用淡出开始时的外观快照，避免颜色/层数跳变
         const renderApp = presence === "fading-out" && fadeSnapshot ? fadeSnapshot : app
-        const flowX = reduced ? STATIC_FLOW_X : flowOffset
-        const nodes = glowLayerNodes(renderApp, reduced, glowAlpha, flowX)
-        // 流光扫描脚本：仅在渲染 flow、可见（有层）且非 reducedMotion 时运行；其余情况一律取消
-        if (renderApp.effect === "flow" && nodes.length > 0 && !reduced && taskAvailable()) {
-          startFlow()
-        } else {
-          stopFlow()
-        }
-        if (nodes.length === 0) return null
-        return ui.box({ w: "full", h: "full", key: "glow-layer" }, nodes)
+        // 流光扫描脚本：仅在渲染 flow、非 reducedMotion 且任务可用时运行；其余情况一律取消
+        if (renderApp.effect === "flow" && !reduced && taskAvailable()) startFlow()
+        else stopFlow()
+        // 第二层 Memo：只依赖独立的 flowSignal；每帧位移只重算这一层，复用上面算好的 renderApp
+        const body = view.Memo("glow-flow", flowSignal.Version(), function () {
+          const flowX = reduced ? STATIC_FLOW_X : flowOffset
+          const nodes = glowLayerNodes(renderApp, reduced, glowAlpha, flowX)
+          return nodes.length ? nodes : null
+        })
+        return ui.box({ w: "full", h: "full", key: "glow-layer" }, body ? body : [])
       })
     },
   })
