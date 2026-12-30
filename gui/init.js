@@ -95,6 +95,107 @@ const SLIDER_W = 220 // 设置页原生滑块宽度
 
 const HUE_STOPS = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"]
 
+// ---------- i18n 内置词典（作为 I18n 服务缺失 / 缺失 key 时的回退；与 gui/locales/*.json 同一组 key）----------
+
+const MESSAGES = {
+  "zh-CN": {
+    "common.reset": "重置",
+    "common.resetAll": "全部重置",
+    "common.pickColor": "选择颜色…",
+    "common.cancel": "取消",
+    "common.done": "完成",
+    "glow.title": "思考光晕",
+    "glow.description": "调整会话运行时光晕的颜色、亮度、大小、动态效果与告警模式。",
+    "glow.color.title": "光晕颜色",
+    "glow.color.desc": "权限请求等待时光晕固定显示红色，等待提问固定浅红 #FF7A70，均不跟随此颜色；主题对比度补偿只影响渲染，不改变保存的颜色值。",
+    "glow.color.current": "当前光晕颜色 {color}",
+    "glow.brightness.title": "亮度",
+    "glow.brightness.desc": "0–100%；设为 0 时完全关闭光晕（包括权限等待与取色预览）。",
+    "glow.brightness.help": "亮度 0–100%",
+    "glow.size.title": "大小",
+    "glow.size.desc": "50–150%；size=100% 时光晕高约 100 逻辑像素（50%→50，150%→150）。",
+    "glow.size.help": "大小 50–150%",
+    "glow.effect.title": "动态效果",
+    "glow.effect.desc": "运行中光晕的动效；权限等待使用独立的红色告警脉冲，不受此项影响。",
+    "glow.effect.breath": "柔光呼吸",
+    "glow.effect.flow": "横向流光",
+    "glow.effect.bands": "多任务光带",
+    "glow.alertOnly.title": "仅显示告警",
+    "glow.alertOnly.desc": "开启后隐藏普通运行光晕，仅在权限等待 / 等待提问时显示；亮度为 0 仍是总开关。",
+    "glow.alertOnly.off": "关闭",
+    "glow.alertOnly.on": "仅告警",
+    "glow.preview.hint": "预览为静态示意，实际动效在窗口底部显示。",
+    "glow.color.saved": "光晕颜色已保存",
+    "glow.settings.resetDone": "已恢复默认设置",
+    "glow.picker.title": "选择光晕颜色",
+    "glow.picker.rgb": "RGB",
+    "glow.picker.hex": "HEX 颜色值",
+    "glow.picker.red": "红",
+    "glow.picker.green": "绿",
+    "glow.picker.blue": "蓝",
+    "glow.picker.fieldLabel": "{label} 分量 0–255",
+    "glow.picker.sv": "饱和度 / 明度取色区（可用下方滑块键盘调节）",
+    "glow.picker.hue": "色相条（可用下方滑块键盘调节）",
+    "glow.picker.hueHelp": "色相 0–360",
+    "glow.picker.satHelp": "饱和度 0–100%",
+    "glow.status.running": "运行中",
+    "glow.status.permission": "等待权限",
+    "glow.status.question": "等待提问",
+  },
+  en: {
+    "common.reset": "Reset",
+    "common.resetAll": "Reset all",
+    "common.pickColor": "Choose color…",
+    "common.cancel": "Cancel",
+    "common.done": "Done",
+    "glow.title": "Working Glow",
+    "glow.description": "Adjust the working glow's color, brightness, size, effect and alert mode.",
+    "glow.color.title": "Glow color",
+    "glow.color.desc": "While a permission waits the glow is fixed red, while a question waits it is light red #FF7A70; neither follows this color. Contrast compensation only affects rendering, not the saved value.",
+    "glow.color.current": "Current glow color {color}",
+    "glow.brightness.title": "Brightness",
+    "glow.brightness.desc": "0–100%; 0 turns the glow off completely (including permission wait and picker preview).",
+    "glow.brightness.help": "Brightness 0–100%",
+    "glow.size.title": "Size",
+    "glow.size.desc": "50–150%; at 100% the glow is about 100 logical pixels tall (50%→50, 150%→150).",
+    "glow.size.help": "Size 50–150%",
+    "glow.effect.title": "Effect",
+    "glow.effect.desc": "Animation of the running glow; the permission wait uses its own red alert pulse regardless of this setting.",
+    "glow.effect.breath": "Soft breath",
+    "glow.effect.flow": "Horizontal flow",
+    "glow.effect.bands": "Multi-task bands",
+    "glow.alertOnly.title": "Alerts only",
+    "glow.alertOnly.desc": "When on, hides the normal running glow and only shows it while a permission or question waits; brightness 0 is still the master switch.",
+    "glow.alertOnly.off": "Off",
+    "glow.alertOnly.on": "Alerts only",
+    "glow.preview.hint": "Preview is a static hint; the real animation renders at the bottom of the window.",
+    "glow.color.saved": "Glow color saved",
+    "glow.settings.resetDone": "Settings reset to defaults",
+    "glow.picker.title": "Choose glow color",
+    "glow.picker.rgb": "RGB",
+    "glow.picker.hex": "HEX value",
+    "glow.picker.red": "Red",
+    "glow.picker.green": "Green",
+    "glow.picker.blue": "Blue",
+    "glow.picker.fieldLabel": "{label} 0–255",
+    "glow.picker.sv": "Saturation / value area (keyboard-adjustable via the sliders below)",
+    "glow.picker.hue": "Hue bar (keyboard-adjustable via the slider below)",
+    "glow.picker.hueHelp": "Hue 0–360",
+    "glow.picker.satHelp": "Saturation 0–100%",
+    "glow.status.running": "Running",
+    "glow.status.permission": "Waiting for permission",
+    "glow.status.question": "Waiting for answer",
+  },
+}
+
+/** 简单 {name} 参数插值；无参数或非字符串时原样返回。 */
+function interpolate(str, params) {
+  if (typeof str !== "string" || !params) return str
+  return str.replace(/\{(\w+)\}/g, function (m, k) {
+    return params[k] != null ? String(params[k]) : m
+  })
+}
+
 // ---------- 颜色纯函数（HEX / RGB / HSV / 亮度对比度）----------
 
 function clamp(v, lo, hi) {
@@ -245,6 +346,17 @@ module.exports = plugin.defineWindow(function (ctx) {
   const Dialog = ctx.GetService("Dialog")
   const App = ctx.GetService("App")
 
+  // 可选服务：取不到也不影响启动（I18n 缺失回退内置中文，Toast 缺失静默降级）
+  function safeService(name) {
+    try {
+      return ctx.GetService(name) || null
+    } catch (e) {
+      return null
+    }
+  }
+  const I18n = safeService("I18n")
+  const Toast = safeService("Toast")
+
   const colorStore = Store.Value("color", DEFAULT_COLOR)
   const brightnessStore = Store.Value("brightness", BRIGHTNESS_DEFAULT)
   const sizeStore = Store.Value("size", SIZE_DEFAULT)
@@ -256,6 +368,40 @@ module.exports = plugin.defineWindow(function (ctx) {
 
   // 独立的流光位移信号：每帧只 Fire 它，仅重算流光层（不触发会话轮询 / 外观重算）。
   const flowSignal = ctx.CreateSignal()
+
+  // ---- i18n 与 Toast（取不到 I18n 服务时回退内置中文；缺失 key 依次回退中文、key 本身）----
+  let locale = "zh-CN"
+  function normLocale(l) {
+    return typeof l === "string" && /^en/i.test(l) ? "en" : "zh-CN"
+  }
+  try {
+    if (I18n && typeof I18n.Locale === "function") locale = normLocale(I18n.Locale())
+  } catch (e) {
+    // 回退默认中文
+  }
+  function t(key, params) {
+    let out = null
+    if (I18n && typeof I18n.T === "function") {
+      try {
+        const r = I18n.T(key, params)
+        if (typeof r === "string" && r && r !== key) out = r
+      } catch (e) {
+        // 回退内置词典
+      }
+    }
+    if (out == null) {
+      const d = MESSAGES[locale] || MESSAGES["zh-CN"]
+      out = d && d[key] != null ? d[key] : MESSAGES["zh-CN"][key] != null ? MESSAGES["zh-CN"][key] : key
+    }
+    return interpolate(out, params)
+  }
+  function toastInfo(msg) {
+    try {
+      if (Toast && typeof Toast.Info === "function") Toast.Info(msg)
+    } catch (e) {
+      // Toast 不可用则静默降级
+    }
+  }
 
   // ---- 读取（带兜底与夹紧）----
 
@@ -734,6 +880,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       colorStore.Set(hex)
       // 完成保存前把四个输入框统一规范化为最终保存的有效色（清除输入过程中的非法残留文本）
       syncInputs(null)
+      toastInfo(t("glow.color.saved"))
     }
     pickerOpen = false
     previewColor = null
@@ -864,7 +1011,7 @@ module.exports = plugin.defineWindow(function (ctx) {
 
 
   function resetButton(disabled, onPress) {
-    return ui.button({ key: "reset", text: "重置", variant: "ghost", size: "small", disabled: disabled, onPress: onPress })
+    return ui.button({ key: "reset", text: t("common.reset"), variant: "ghost", size: "small", disabled: disabled, onPress: onPress })
   }
 
   // ---- 窗口底部光晕（覆盖层特效槽）----
@@ -911,7 +1058,8 @@ module.exports = plugin.defineWindow(function (ctx) {
           return nodes.length ? nodes : null
         })
         // 光晕层加可读 label（按状态）；与红色深浅/脉冲差异互为冗余，屏幕阅读器也能区分
-        const statusLabel = renderApp.mode === "alert" ? "等待权限" : renderApp.mode === "question" ? "等待提问" : "运行中"
+        const statusKey = renderApp.mode === "alert" ? "glow.status.permission" : renderApp.mode === "question" ? "glow.status.question" : "glow.status.running"
+        const statusLabel = t(statusKey)
         return ui.box({ w: "full", h: "full", key: "glow-layer", label: "思考光晕：" + statusLabel }, body ? body : [])
       })
     },
@@ -949,7 +1097,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         fill: ui.hex(current),
         border: "border-strong",
         cursor: "pointer",
-        label: "当前光晕颜色 " + current,
+        label: t("glow.color.current", { color: current }),
         onPress: view.Handler(function () {
           openPicker()
         }),
@@ -957,7 +1105,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       ui.text(current, { key: "glow-swatch-hex", mono: true, size: 12, color: "text-weak" }),
       ui.button({
         key: "glow-pick",
-        text: "选择颜色…",
+        text: t("common.pickColor"),
         variant: "neutral",
         size: "small",
         onPress: view.Handler(function () {
@@ -981,7 +1129,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         max: 100,
         step: 1,
         size: "small",
-        help: "亮度 0–100%",
+        help: t("glow.brightness.help"),
         onChange: view.Handler(function (e) {
           const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
           if (!isFinite(n)) return
@@ -1006,7 +1154,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         max: SIZE_MAX,
         step: 1,
         size: "small",
-        help: "大小 50–150%",
+        help: t("glow.size.help"),
         onChange: view.Handler(function (e) {
           const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
           if (!isFinite(n)) return
@@ -1027,9 +1175,9 @@ module.exports = plugin.defineWindow(function (ctx) {
         key: "glow-effect-select",
         value: value,
         options: [
-          { value: "breath", label: "柔光呼吸" },
-          { value: "flow", label: "横向流光" },
-          { value: "bands", label: "多任务光带" },
+          { value: "breath", label: t("glow.effect.breath") },
+          { value: "flow", label: t("glow.effect.flow") },
+          { value: "bands", label: t("glow.effect.bands") },
         ],
         onChange: view.Handler(function (e) {
           const v = e && typeof e.value === "string" ? e.value : ""
@@ -1049,8 +1197,8 @@ module.exports = plugin.defineWindow(function (ctx) {
         key: "glow-alertonly-seg",
         value: on ? "1" : "0",
         items: [
-          { id: "0", label: "关闭" },
-          { id: "1", label: "仅告警" },
+          { id: "0", label: t("glow.alertOnly.off") },
+          { id: "1", label: t("glow.alertOnly.on") },
         ],
         onChange: view.Handler(function (e) {
           const v = e && typeof e.value === "string" ? e.value : ""
@@ -1063,10 +1211,20 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
+  /** 全部重置：颜色 / 亮度 / 大小 / 效果 / 仅告警 全部恢复默认，并轻量 Toast 提示。 */
+  function resetAllSettings() {
+    colorStore.Set(DEFAULT_COLOR)
+    brightnessStore.Set(BRIGHTNESS_DEFAULT)
+    sizeStore.Set(SIZE_DEFAULT)
+    effectStore.Set(EFFECT_DEFAULT)
+    alertOnlyStore.Set(0)
+    toastInfo(t("glow.settings.resetDone"))
+  }
+
   ctx.AddSettingsPage({
     id: "working-glow",
-    title: "思考光晕",
-    description: "调整会话运行时光晕的颜色、亮度、大小与动态效果。",
+    title: t("glow.title"),
+    description: t("glow.description"),
     render: function (view) {
       return view.Memo("glow-settings", redraw.Version(), function () {
         const stored = readColor()
@@ -1076,24 +1234,37 @@ module.exports = plugin.defineWindow(function (ctx) {
         const base = previewBase(stored)
         return ui.col({ key: "glow-settings-root", gap: 16, w: "full", maxW: 720 }, [
           previewCard(view, base, bright, sz, effect, !!view.reducedMotion),
+          ui.text(t("glow.preview.hint"), { key: "glow-preview-hint", size: 12, color: "text-weak" }),
           ui.settingsList({ key: "glow-settings-list", w: "full" }, [
             ui.settingsRow(
-              { id: "glow-color", title: "光晕颜色", description: "权限请求等待时光晕固定显示红色，等待提问固定浅红 #FF7A70，均不跟随此颜色；主题对比度补偿只影响渲染，不改变保存的颜色值。" },
+              { id: "glow-color", title: t("glow.color.title"), description: t("glow.color.desc") },
               colorControl(view, stored)
             ),
             ui.settingsRow(
-              { id: "glow-brightness", title: "亮度", description: "0–100%；设为 0 时完全关闭光晕（包括权限等待与取色预览）。" },
+              { id: "glow-brightness", title: t("glow.brightness.title"), description: t("glow.brightness.desc") },
               brightnessControl(view, bright)
             ),
-            ui.settingsRow({ id: "glow-size", title: "大小", description: "50–150%；size=100% 时光晕高约 100 逻辑像素（50%→50，150%→150）。" }, sizeControl(view, sz)),
             ui.settingsRow(
-              { id: "glow-effect", title: "动态效果", description: "运行中光晕的动效；权限等待使用独立的红色告警脉冲，不受此项影响。" },
+              { id: "glow-size", title: t("glow.size.title"), description: t("glow.size.desc") },
+              sizeControl(view, sz)
+            ),
+            ui.settingsRow(
+              { id: "glow-effect", title: t("glow.effect.title"), description: t("glow.effect.desc") },
               effectControl(view, effect)
             ),
             ui.settingsRow(
-              { id: "glow-alertonly", title: "仅显示告警", description: "开启后隐藏普通运行光晕，仅在权限等待 / 等待提问时显示；亮度为 0 仍是总开关。" },
+              { id: "glow-alertonly", title: t("glow.alertOnly.title"), description: t("glow.alertOnly.desc") },
               alertOnlyControl(view, readAlertOnly())
             ),
+          ]),
+          ui.row({ key: "glow-reset-all-row", justify: "end", w: "full" }, [
+            ui.button({
+              key: "glow-reset-all",
+              text: t("common.resetAll"),
+              variant: "neutral",
+              size: "small",
+              onPress: view.Handler(resetAllSettings),
+            }),
           ]),
         ])
       })
@@ -1105,13 +1276,13 @@ module.exports = plugin.defineWindow(function (ctx) {
   function rgbField(label, editor) {
     return ui.col({ key: "picker-rgb-" + label, gap: 4 }, [
       ui.text(label, { key: "picker-rgb-label-" + label, size: 12, color: "text-weak" }),
-      ui.field({ key: "picker-rgb-field-" + label, editor: editor, w: 94, label: label + " 分量 0–255" }),
+      ui.field({ key: "picker-rgb-field-" + label, editor: editor, w: 94, label: t("glow.picker.fieldLabel", { label: label }) }),
     ])
   }
 
   ctx.AddDialog({
     id: "glow-color-picker",
-    title: "选择自定义照明颜色",
+    title: t("glow.picker.title"),
     render: function (view) {
       return view.Memo("glow-picker", redraw.Version(), function () {
         const hueHex = rgbToHex(hsvToRgb(draft.h, 1, 1))
@@ -1131,7 +1302,7 @@ module.exports = plugin.defineWindow(function (ctx) {
             clip: true,
             cursor: "crosshair",
             focusable: true,
-            label: "饱和度 / 明度取色区（可用下方滑块键盘调节）",
+            label: t("glow.picker.sv"),
             onDrag: view.Handler(function (e) {
               if (typeof e.fx !== "number" || typeof e.fy !== "number" || !isFinite(e.fx) || !isFinite(e.fy)) return
               applyDraftHsv(draft.h, clamp01(e.fx), 1 - clamp01(e.fy))
@@ -1173,7 +1344,7 @@ module.exports = plugin.defineWindow(function (ctx) {
             clip: true,
             cursor: "pointer",
             focusable: true,
-            label: "色相条（可用下方滑块键盘调节）",
+            label: t("glow.picker.hue"),
             gradient: HUE_STOPS.map(function (c) {
               return ui.hex(c)
             }),
@@ -1207,7 +1378,7 @@ module.exports = plugin.defineWindow(function (ctx) {
             max: 360,
             step: 1,
             size: "small",
-            help: "色相 0–360",
+            help: t("glow.picker.hueHelp"),
             onChange: view.Handler(function (e) {
               const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
               if (!isFinite(n)) return
@@ -1222,7 +1393,7 @@ module.exports = plugin.defineWindow(function (ctx) {
             max: 100,
             step: 1,
             size: "small",
-            help: "饱和度 0–100%",
+            help: t("glow.picker.satHelp"),
             onChange: view.Handler(function (e) {
               const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
               if (!isFinite(n)) return
@@ -1234,13 +1405,13 @@ module.exports = plugin.defineWindow(function (ctx) {
         // 3) 颜色模型 / 输入区：RGB 标签 + HEX 框 + 红/绿/蓝数字框
         const inputs = ui.col({ key: "picker-inputs", gap: 10, w: SV_W }, [
           ui.row({ key: "picker-hex-row", gap: 8, align: "center" }, [
-            ui.text("RGB", { key: "picker-model-label", size: 12, color: "text-weak" }),
-            ui.field({ key: "picker-hex-field", editor: hexEditor, placeholder: "#RRGGBB", mono: true, w: 120 }),
+            ui.text(t("glow.picker.rgb"), { key: "picker-model-label", size: 12, color: "text-weak" }),
+            ui.field({ key: "picker-hex-field", editor: hexEditor, placeholder: "#RRGGBB", mono: true, w: 120, label: t("glow.picker.hex") }),
           ]),
           ui.row({ key: "picker-rgb-row", gap: 8 }, [
-            rgbField("红", redEditor),
-            rgbField("绿", greenEditor),
-            rgbField("蓝", blueEditor),
+            rgbField(t("glow.picker.red"), redEditor),
+            rgbField(t("glow.picker.green"), greenEditor),
+            rgbField(t("glow.picker.blue"), blueEditor),
           ]),
         ])
 
@@ -1248,7 +1419,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         const actions = ui.row({ key: "picker-actions", gap: 8, justify: "end", w: SV_W }, [
           ui.button({
             key: "picker-cancel",
-            text: "取消",
+            text: t("common.cancel"),
             variant: "neutral",
             onPress: view.Handler(function () {
               closePicker(false)
@@ -1256,7 +1427,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           }),
           ui.button({
             key: "picker-done",
-            text: "完成",
+            text: t("common.done"),
             variant: "primary",
             onPress: view.Handler(function () {
               closePicker(true)
