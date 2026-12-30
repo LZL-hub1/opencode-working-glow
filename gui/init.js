@@ -196,6 +196,80 @@ function interpolate(str, params) {
   })
 }
 
+/** 数值读取：非数字 / 字符串数字兜底，四舍五入并夹紧到 [lo, hi]。亮度 / 大小 / alertOnly 共用。 */
+function readNumberClamped(raw, fallback, lo, hi) {
+  let n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN
+  if (typeof n !== "number" || !isFinite(n)) n = fallback
+  return clamp(Math.round(n), lo, hi)
+}
+
+/**
+ * 严格校验宿主 loop 字符串（当前只用 blink）：形如 "blink:<周期秒>:<最低不透明度>"。
+ * 周期必须是纯数字（f64 可解析、不带 "s" 等单位后缀）且 > 0；low 必须在 [0, 1]。非法返回 false。
+ */
+function validateLoop(loop) {
+  if (typeof loop !== "string") return false
+  const parts = loop.split(":")
+  if (parts.length !== 3 || parts[0] !== "blink") return false
+  if (!/^\d+(\.\d+)?$/.test(parts[1]) || !/^\d+(\.\d+)?$/.test(parts[2])) return false
+  const period = Number(parts[1])
+  const low = Number(parts[2])
+  if (!isFinite(period) || !(period > 0)) return false
+  if (!isFinite(low) || low < 0 || low > 1) return false
+  return true
+}
+
+/**
+ * 按状态分类计数。权限等待 / 等待提问覆盖子会话（含子代理）：任一会话处于该状态都计入，
+ * 子代理等待权限时光晕同样变红/浅红。普通 busy 光带的条数按“根会话 / 用户可见会话”去重统计：
+ * 子代理 / 子会话 busy 不会与父会话重复把条数顶到 3。
+ * 会话对象字段以宿主 SessionInfo 为准（id / parentId / status / busy；parentId 指向父会话，空=根）。
+ * 若拿不到 parentId（字段缺失），各会话按自身为根计数，自动降级为旧版“逐条计数”的行为。
+ */
+function aggregateSessions(list) {
+  const arr = Array.isArray(list) ? list.filter(Boolean) : []
+  const byId = new Map()
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i]
+    if (s && typeof s.id === "string") byId.set(s.id, s)
+  }
+  // 追溯父链得到“根会话” id；父会话不在已知列表里时以当前节点作为有效根。
+  function rootIdOf(s) {
+    let cur = s
+    let guard = 0
+    while (cur && typeof cur.parentId === "string" && cur.parentId && guard < 64) {
+      const parent = byId.get(cur.parentId)
+      if (!parent) break
+      cur = parent
+      guard++
+    }
+    return cur && typeof cur.id === "string" ? cur.id : s && typeof s.id === "string" ? s.id : ""
+  }
+  let alertCount = 0
+  let questionCount = 0
+  let busyCount = 0
+  const busyRoots = new Set()
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i]
+    if (!s) continue
+    const st = typeof s.status === "string" ? s.status : ""
+    if (st === "waiting-permission") alertCount++
+    else if (st === "waiting-question") questionCount++
+    else if (st === "busy" || (st === "" && s.busy === true)) {
+      busyCount++
+      busyRoots.add(rootIdOf(s))
+    }
+  }
+  return {
+    alertCount: alertCount,
+    questionCount: questionCount,
+    busyCount: busyCount,
+    busySessionCount: busyCount,
+    busyRootCount: busyRoots.size > 0 ? busyRoots.size : busyCount,
+    activeCount: alertCount + questionCount + busyCount,
+  }
+}
+
 // ---------- 颜色纯函数（HEX / RGB / HSV / 亮度对比度）----------
 
 function clamp(v, lo, hi) {
@@ -410,10 +484,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
 
   function readNumber(store, fallback, lo, hi) {
-    const raw = store.Get()
-    let n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN
-    if (typeof n !== "number" || !isFinite(n)) n = fallback
-    return clamp(Math.round(n), lo, hi)
+    return readNumberClamped(store.Get(), fallback, lo, hi)
   }
 
   function readBrightness() {
@@ -496,56 +567,6 @@ module.exports = plugin.defineWindow(function (ctx) {
     }
   }
 
-  /**
-   * 按状态分类计数。权限等待 / 等待提问覆盖子会话（含子代理）：任一会话处于该状态都计入，
-   * 子代理等待权限时光晕同样变红/浅红。普通 busy 光带的条数按“根会话 / 用户可见会话”去重统计：
-   * 子代理 / 子会话 busy 不会与父会话重复把条数顶到 3。
-   * 会话对象字段以宿主 SessionInfo 为准（id / parentId / status / busy；parentId 指向父会话，空=根）。
-   * 若拿不到 parentId（字段缺失），各会话按自身为根计数，自动降级为旧版“逐条计数”的行为。
-   */
-  function aggregateSessions(list) {
-    const arr = Array.isArray(list) ? list.filter(Boolean) : []
-    const byId = new Map()
-    for (let i = 0; i < arr.length; i++) {
-      const s = arr[i]
-      if (s && typeof s.id === "string") byId.set(s.id, s)
-    }
-    // 追溯父链得到“根会话” id；父会话不在已知列表里时以当前节点作为有效根。
-    function rootIdOf(s) {
-      let cur = s
-      let guard = 0
-      while (cur && typeof cur.parentId === "string" && cur.parentId && guard < 64) {
-        const parent = byId.get(cur.parentId)
-        if (!parent) break
-        cur = parent
-        guard++
-      }
-      return cur && typeof cur.id === "string" ? cur.id : s && typeof s.id === "string" ? s.id : ""
-    }
-    let alertCount = 0
-    let questionCount = 0
-    let busyCount = 0
-    const busyRoots = new Set()
-    for (let i = 0; i < arr.length; i++) {
-      const s = arr[i]
-      if (!s) continue
-      const st = typeof s.status === "string" ? s.status : ""
-      if (st === "waiting-permission") alertCount++
-      else if (st === "waiting-question") questionCount++
-      else if (st === "busy" || (st === "" && s.busy === true)) {
-        busyCount++
-        busyRoots.add(rootIdOf(s))
-      }
-    }
-    return {
-      alertCount: alertCount,
-      questionCount: questionCount,
-      busyCount: busyCount,
-      busySessionCount: busyCount,
-      busyRootCount: busyRoots.size > 0 ? busyRoots.size : busyCount,
-      activeCount: alertCount + questionCount + busyCount,
-    }
-  }
 
   // ---- 主题背景与对比度补偿（只影响渲染色，store 保存值不变）----
 
@@ -1452,3 +1473,32 @@ module.exports = plugin.defineWindow(function (ctx) {
     stopFlow() // 取消流光扫描任务
   })
 })
+// 仅供 tests/ 使用的内部纯函数 / 常量导出（宿主加载时会忽略该附加属性）。
+module.exports.__test = {
+  DEFAULT_COLOR: DEFAULT_COLOR,
+  clamp: clamp,
+  clamp01: clamp01,
+  byte: byte,
+  rgbToHex: rgbToHex,
+  parseHex: parseHex,
+  parseHexLoose: parseHexLoose,
+  normalizeColor: normalizeColor,
+  rgbToHsv: rgbToHsv,
+  hsvToRgb: hsvToRgb,
+  mixWhite: mixWhite,
+  relativeLuminance: relativeLuminance,
+  contrastRatio: contrastRatio,
+  readNumberClamped: readNumberClamped,
+  validateLoop: validateLoop,
+  aggregateSessions: aggregateSessions,
+  MESSAGES: MESSAGES,
+  interpolate: interpolate,
+  LOOPS: {
+    breath: LOOP_BREATH,
+    flowBase: LOOP_FLOW_BASE,
+    alert: LOOP_ALERT,
+    bands: BAND_SHAPES.map(function (b) {
+      return b.loop
+    }),
+  },
+}
