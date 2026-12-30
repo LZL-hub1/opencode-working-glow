@@ -68,7 +68,7 @@ const FLOW_BAND_W = 280 // 高光带宽度（逻辑像素，240–320 区间）
 const FLOW_TARGET_PERIOD = 3.7 // 期望一圈时长（秒）
 const FLOW_STEP_SECONDS = 0.06 // 步进间隔（约 16.7fps，在 12–20fps 区间内）
 const FLOW_STEPS = Math.round(FLOW_TARGET_PERIOD / FLOW_STEP_SECONDS) // 一圈步数（约 62）
-const FLOW_MAX_WIDTH_FALLBACK = 3840 // 取不到真实窗口宽度时的保守上限（覆盖 2560 / 3840 逻辑宽度）
+const FLOW_FALLBACK_WIDTH = 1920 // 视图与 Windows.ParentBounds 都拿不到宽度时的基准宽度（常见 1920 逻辑像素窗口）
 const STATIC_FLOW_X = 360 // reducedMotion / 预览等静态场景的高光带位置（1000–1920 窗口内均可见）
 const PREVIEW_FLOW_X = 220 // 设置页预览卡内的静态高光带位置
 
@@ -223,8 +223,8 @@ function validateLoop(loop) {
  * 按状态分类计数。权限等待 / 等待提问覆盖子会话（含子代理）：任一会话处于该状态都计入，
  * 子代理等待权限时光晕同样变红/浅红。普通 busy 光带的条数按“根会话 / 用户可见会话”去重统计：
  * 子代理 / 子会话 busy 不会与父会话重复把条数顶到 3。
- * 会话对象字段以宿主 SessionInfo 为准（id / parentId / status / busy；parentId 指向父会话，空=根）。
- * 若拿不到 parentId（字段缺失），各会话按自身为根计数，自动降级为旧版“逐条计数”的行为。
+ * 会话对象字段以宿主 SessionInfo 为准（id / parentID / status / busy；parentID 指向父会话，空=根）。
+ * 兼容旧字段名 parentId / parent_id；若完全拿不到父子字段，各会话按自身为根计数，自动降级为逐条计数。
  */
 function aggregateSessions(list) {
   const arr = Array.isArray(list) ? list.filter(Boolean) : []
@@ -233,15 +233,25 @@ function aggregateSessions(list) {
     const s = arr[i]
     if (s && typeof s.id === "string") byId.set(s.id, s)
   }
+  // 真实 SessionInfo 使用 parentID（大写 ID）；同时兼容测试/未来可能出现的 parentId / parent_id。
+  function parentIdOf(s) {
+    if (!s || typeof s !== "object") return ""
+    if (typeof s.parentID === "string" && s.parentID) return s.parentID
+    if (typeof s.parentId === "string" && s.parentId) return s.parentId
+    if (typeof s.parent_id === "string" && s.parent_id) return s.parent_id
+    return ""
+  }
   // 追溯父链得到“根会话” id；父会话不在已知列表里时以当前节点作为有效根。
   function rootIdOf(s) {
     let cur = s
     let guard = 0
-    while (cur && typeof cur.parentId === "string" && cur.parentId && guard < 64) {
-      const parent = byId.get(cur.parentId)
+    let pid = parentIdOf(cur)
+    while (cur && pid && guard < 64) {
+      const parent = byId.get(pid)
       if (!parent) break
       cur = parent
       guard++
+      pid = parentIdOf(cur)
     }
     return cur && typeof cur.id === "string" ? cur.id : s && typeof s.id === "string" ? s.id : ""
   }
@@ -430,6 +440,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
   const I18n = safeService("I18n")
   const Toast = safeService("Toast")
+  const Windows = safeService("Windows")
 
   const colorStore = Store.Value("color", DEFAULT_COLOR)
   const brightnessStore = Store.Value("brightness", BRIGHTNESS_DEFAULT)
@@ -448,11 +459,23 @@ module.exports = plugin.defineWindow(function (ctx) {
   function normLocale(l) {
     return typeof l === "string" && /^en/i.test(l) ? "en" : "zh-CN"
   }
-  try {
-    if (I18n && typeof I18n.Locale === "function") locale = normLocale(I18n.Locale())
-  } catch (e) {
-    // 回退默认中文
+  // 宿主 I18n.Locale() 返回对象（含 id，如 { id: "en" } / { id: "zh-CN" }），也兼容直接返回字符串。
+  function localeId(raw) {
+    if (typeof raw === "string") return raw
+    if (raw && typeof raw === "object") {
+      if (typeof raw.id === "string") return raw.id
+      if (typeof raw.locale === "string") return raw.locale
+    }
+    return ""
   }
+  function refreshLocale() {
+    try {
+      if (I18n && typeof I18n.Locale === "function") locale = normLocale(localeId(I18n.Locale()))
+    } catch (e) {
+      // 保持当前 locale
+    }
+  }
+  refreshLocale()
   function t(key, params) {
     let out = null
     if (I18n && typeof I18n.T === "function") {
@@ -516,6 +539,10 @@ module.exports = plugin.defineWindow(function (ctx) {
     }
   }
 
+  connect(I18n && I18n.Changed, function () {
+    refreshLocale()
+    redraw.Fire()
+  })
   connect(colorStore.Changed, function () {
     redraw.Fire()
   })
@@ -784,7 +811,14 @@ module.exports = plugin.defineWindow(function (ctx) {
     flowOffset = -FLOW_BAND_W
   }
 
-  // 读取窗口逻辑宽度：优先用视图暴露的 workWidth / width；不可用时回退保守上限（覆盖 2560/3840）。
+  function widthFromBounds(b) {
+    if (!b || typeof b !== "object") return 0
+    const w = typeof b.width === "number" ? b.width : typeof b.w === "number" ? b.w : 0
+    return isFinite(w) && w > 0 ? w : 0
+  }
+
+  // 读取窗口逻辑宽度：优先 view.workWidth / view.width；其次 Windows.ParentBounds()（真实窗口可能提供主窗口边界）；
+  // 都不可用时回退 FLOW_FALLBACK_WIDTH（1920），避免典型 1920 窗口按 3840 扫描导致可见时间减半。
   function flowWidth(view) {
     try {
       if (view) {
@@ -792,9 +826,17 @@ module.exports = plugin.defineWindow(function (ctx) {
         if (typeof w === "number" && isFinite(w) && w > 0) return w
       }
     } catch (e) {
+      // 忽略异常并尝试下一个来源
+    }
+    try {
+      if (Windows && typeof Windows.ParentBounds === "function") {
+        const w = widthFromBounds(Windows.ParentBounds())
+        if (w > 0) return w
+      }
+    } catch (e) {
       // 忽略异常并回退
     }
-    return FLOW_MAX_WIDTH_FALLBACK
+    return FLOW_FALLBACK_WIDTH
   }
 
   /** 一圈扫描的起点 / 终点 / 每步位移（按窗口宽度自适应；1920 宽时约 40px/步 ≈ 3.7 秒）。 */

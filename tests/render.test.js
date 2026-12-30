@@ -89,7 +89,7 @@ function makeCtx(sessionsList) {
         return k
       },
       Locale: function () {
-        return "zh-CN"
+        return { id: "zh-CN" }
       },
       Changed: makeConn(),
     },
