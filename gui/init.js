@@ -32,7 +32,7 @@ const DEFAULT_COLOR = "#FF8A00" // 默认光晕颜色（橙），也是非法颜
 const ALERT_COLOR = "#FF3B30" // 权限请求等待（waiting-permission）的固定红色，不跟随自定义色
 const QUESTION_COLOR = "#FF7A70" // 等待提问（waiting-question）的固定浅红，明显比告警红浅/亮
 const QUESTION_ALPHA = 0.8 // 等待提问态在正常基线之上再乘的不透明度系数
-const BASE_HEIGHT = 140 // size = 100% 时的光晕高度（逻辑像素）
+const BASE_HEIGHT = 100 // size = 100% 时的光晕高度（逻辑像素）
 const BRIGHTNESS_DEFAULT = 100 // 亮度默认值（百分比）
 const SIZE_DEFAULT = 100 // 大小默认值（百分比）
 const SIZE_MIN = 50
@@ -41,9 +41,10 @@ const SIZE_MAX = 150
 const EFFECT_DEFAULT = "breath" // 动态效果默认值
 const EFFECT_VALUES = ["breath", "flow", "bands"] // 合法动态效果
 
-// 渐变基线透明度（从底到顶 4 个色标）；brightness = 100% 时与旧版观感一致
-const LIGHT_BASELINE = [0.22, 0.14, 0.05, 0]
-const DARK_BASELINE = [0.20, 0.12, 0.04, 0]
+// 渐变基线透明度（从底到顶 4 个色标）。较 v1.2.0 降低了最强调的底边两档（最贴近输入框 / 状态栏），
+// 配合基础高度从 140 → 100，避免明显盖住底部输入框与状态栏。
+const LIGHT_BASELINE = [0.18, 0.11, 0.04, 0]
+const DARK_BASELINE = [0.16, 0.10, 0.03, 0]
 
 // 淡入淡出（presence 状态机）：总时长 0.24s，6 步，每步 0.04s
 const FADE_STEPS = 6
@@ -59,12 +60,15 @@ const FLOW_HIGHLIGHT_ALPHA = 0.16 // 流光高光带峰值不透明度（× 亮�
 const FLOW_HIGHLIGHT_MIX = 0.55 // 高光带颜色向白色混合的比例
 
 // B：横向流光的高光带——窄竖向柔光条由宿主 task.delay 步进更新 offset.x，
-// 从窗口左边界外（-带宽）扫入，完全离开右边界（≥ 1920 + 带宽）后才重置循环。
-// 原生 slide 无法保证"屏外进、屏外出、重置无跳变"，故不用原生 loop。
+// 从窗口左边界外（-带宽）扫入，完全离开右边界后才重置循环。原生 slide 无法保证
+// “屏外进、屏外出、重置无跳变”，故不用原生 loop。
+// 扫描行程按窗口逻辑宽度自适应（见 flowTravel）：1920 宽约 40px/步、一圈约 3.7s；
+// 更宽窗口（2560 / 3840）按同一周期分配更多像素位移，保证完整扫过、不在屏幕中间重置。
 const FLOW_BAND_W = 280 // 高光带宽度（逻辑像素，240–320 区间）
-const FLOW_TRAVEL_END = 1920 + FLOW_BAND_W // 带左边缘到此值即完全出屏，随后重置到起点
+const FLOW_TARGET_PERIOD = 3.7 // 期望一圈时长（秒）
 const FLOW_STEP_SECONDS = 0.06 // 步进间隔（约 16.7fps，在 12–20fps 区间内）
-const FLOW_STEP_PX = 40 // 每步位移；行程 (1920+2×280)/40 = 62 步 ≈ 3.7s 一圈
+const FLOW_STEPS = Math.round(FLOW_TARGET_PERIOD / FLOW_STEP_SECONDS) // 一圈步数（约 62）
+const FLOW_MAX_WIDTH_FALLBACK = 3840 // 取不到真实窗口宽度时的保守上限（覆盖 2560 / 3840 逻辑宽度）
 const STATIC_FLOW_X = 360 // reducedMotion / 预览等静态场景的高光带位置（1000–1920 窗口内均可见）
 const PREVIEW_FLOW_X = 220 // 设置页预览卡内的静态高光带位置
 
@@ -247,6 +251,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   const brightnessStore = Store.Value("brightness", BRIGHTNESS_DEFAULT)
   const sizeStore = Store.Value("size", SIZE_DEFAULT)
   const effectStore = Store.Value("effect", EFFECT_DEFAULT)
+  const alertOnlyStore = Store.Value("alertOnly", 0) // 0=正常；1=只显示权限/提问告警
 
   // 插件自己的重绘信号：所有界面改动都 Fire 它，渲染用 redraw.Version() 做 memo 版本。
   const redraw = ctx.CreateSignal()
@@ -281,6 +286,11 @@ module.exports = plugin.defineWindow(function (ctx) {
     return typeof raw === "string" && EFFECT_VALUES.indexOf(raw) >= 0 ? raw : EFFECT_DEFAULT
   }
 
+  /** alertOnly 读取：1 = 只显示权限 / 提问告警、隐藏普通运行光晕；其它一律视为 0（正常）。 */
+  function readAlertOnly() {
+    return readNumber(alertOnlyStore, 0, 0, 1) === 1
+  }
+
   // ---- 信号连接：store / 会话 / 主题 / reducedMotion 变化都触发重绘 ----
 
   function connect(sig, fn) {
@@ -301,6 +311,9 @@ module.exports = plugin.defineWindow(function (ctx) {
     redraw.Fire()
   })
   connect(effectStore.Changed, function () {
+    redraw.Fire()
+  })
+  connect(alertOnlyStore.Changed, function () {
     redraw.Fire()
   })
   connect(Sessions.Changed, function () {
@@ -606,16 +619,38 @@ module.exports = plugin.defineWindow(function (ctx) {
     flowOffset = -FLOW_BAND_W
   }
 
-  /** 启动流光扫描步进（约 16.7fps，每步 +40px，约 3.7s 一圈）；幂等。 */
-  function startFlow() {
+  // 读取窗口逻辑宽度：优先用视图暴露的 workWidth / width；不可用时回退保守上限（覆盖 2560/3840）。
+  function flowWidth(view) {
+    try {
+      if (view) {
+        const w = typeof view.workWidth === "number" ? view.workWidth : view.width
+        if (typeof w === "number" && isFinite(w) && w > 0) return w
+      }
+    } catch (e) {
+      // 忽略异常并回退
+    }
+    return FLOW_MAX_WIDTH_FALLBACK
+  }
+
+  /** 一圈扫描的起点 / 终点 / 每步位移（按窗口宽度自适应；1920 宽时约 40px/步 ≈ 3.7 秒）。 */
+  function flowTravel(view) {
+    const start = -FLOW_BAND_W
+    const end = flowWidth(view) + FLOW_BAND_W // 高光带左边缘到 end 即完全离开右边界
+    return { start: start, end: end, stepPx: (end - start) / FLOW_STEPS }
+  }
+
+  /** 启动流光扫描步进（约 16.7fps，按宽度自适应每步位移，约 3.7s 一圈）；幂等。 */
+  function startFlow(view) {
     if (flowRunning) return
     flowRunning = true
     flowSeq++
     const seq = flowSeq
+    const travel = flowTravel(view)
+    flowOffset = travel.start
     const tick = function () {
       if (seq !== flowSeq || !flowRunning) return // 已被取消/取代，丢弃
-      flowOffset += FLOW_STEP_PX
-      if (flowOffset >= FLOW_TRAVEL_END) flowOffset = -FLOW_BAND_W // 完全离开右边界后才重置（屏外，无跳变）
+      flowOffset += travel.stepPx
+      if (flowOffset >= travel.end) flowOffset = travel.start // 完全离开右边界后才重置（屏外，无跳变）
       flowSignal.Fire() // 只更新流光层，不重算会话 / 外观
       flowHandle = hostDelay(FLOW_STEP_SECONDS, tick)
     }
@@ -885,7 +920,12 @@ module.exports = plugin.defineWindow(function (ctx) {
         }
         const counts = aggregateSessions(listSessions())
         const previewing = pickerOpen && typeof previewColor === "string" && previewColor.length > 0
-        const targetVisible = counts.activeCount > 0 || previewing
+        const alertOnly = readAlertOnly()
+        // 可见性：权限 / 提问告警始终显示（alertOnly 不影响）；普通运行光晕在 alertOnly 时隐藏；取色预览始终可预览
+        let targetVisible
+        if (counts.alertCount > 0 || counts.questionCount > 0) targetVisible = true
+        else if (previewing) targetVisible = true
+        else targetVisible = counts.activeCount > 0 && !alertOnly
         const reduced = !!view.reducedMotion
         const app = computeAppearance(counts, previewing, bright, readSize(), view)
         if (targetVisible) lastShownAppearance = app
@@ -897,7 +937,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         // 淡出期间沿用淡出开始时的外观快照，避免颜色/层数跳变
         const renderApp = presence === "fading-out" && fadeSnapshot ? fadeSnapshot : app
         // 流光扫描脚本：仅在渲染 flow、非 reducedMotion 且任务可用时运行；其余情况一律取消
-        if (renderApp.effect === "flow" && !reduced && taskAvailable()) startFlow()
+        if (renderApp.effect === "flow" && !reduced && taskAvailable()) startFlow(view)
         else stopFlow()
         // 第二层 Memo：只依赖独立的 flowSignal；每帧位移只重算这一层，复用上面算好的 renderApp
         const body = view.Memo("glow-flow", flowSignal.Version(), function () {
@@ -1011,6 +1051,27 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
+  /** 仅告警模式行控件：ui.segmented（关闭 / 仅告警）+ 重置按钮。 */
+  function alertOnlyControl(view, on) {
+    return ui.row({ key: "glow-alertonly-controls", gap: 8, align: "center" }, [
+      ui.segmented({
+        key: "glow-alertonly-seg",
+        value: on ? "1" : "0",
+        items: [
+          { id: "0", label: "关闭" },
+          { id: "1", label: "仅告警" },
+        ],
+        onChange: view.Handler(function (e) {
+          const v = e && typeof e.value === "string" ? e.value : ""
+          alertOnlyStore.Set(v === "1" ? 1 : 0)
+        }),
+      }),
+      resetButton(!on, view.Handler(function () {
+        alertOnlyStore.Set(0)
+      })),
+    ])
+  }
+
   ctx.AddSettingsPage({
     id: "working-glow",
     title: "思考光晕",
@@ -1033,10 +1094,14 @@ module.exports = plugin.defineWindow(function (ctx) {
               { id: "glow-brightness", title: "亮度", description: "0–100%；设为 0 时完全关闭光晕（包括权限等待与取色预览）。" },
               brightnessControl(view, bright)
             ),
-            ui.settingsRow({ id: "glow-size", title: "大小", description: "50–150%" }, sizeControl(view, sz)),
+            ui.settingsRow({ id: "glow-size", title: "大小", description: "50–150%；size=100% 时光晕高约 100 逻辑像素（50%→50，150%→150）。" }, sizeControl(view, sz)),
             ui.settingsRow(
               { id: "glow-effect", title: "动态效果", description: "运行中光晕的动效；权限等待使用独立的红色告警脉冲，不受此项影响。" },
               effectControl(view, effect)
+            ),
+            ui.settingsRow(
+              { id: "glow-alertonly", title: "仅显示告警", description: "开启后隐藏普通运行光晕，仅在权限等待 / 等待提问时显示；亮度为 0 仍是总开关。" },
+              alertOnlyControl(view, readAlertOnly())
             ),
           ]),
         ])
