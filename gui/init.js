@@ -336,23 +336,53 @@ module.exports = plugin.defineWindow(function (ctx) {
     }
   }
 
-  /** 按状态分类计数；idle/error 及其它情况一律不算活跃。 */
+  /**
+   * 按状态分类计数。权限等待 / 等待提问覆盖子会话（含子代理）：任一会话处于该状态都计入，
+   * 子代理等待权限时光晕同样变红/浅红。普通 busy 光带的条数按“根会话 / 用户可见会话”去重统计：
+   * 子代理 / 子会话 busy 不会与父会话重复把条数顶到 3。
+   * 会话对象字段以宿主 SessionInfo 为准（id / parentId / status / busy；parentId 指向父会话，空=根）。
+   * 若拿不到 parentId（字段缺失），各会话按自身为根计数，自动降级为旧版“逐条计数”的行为。
+   */
   function aggregateSessions(list) {
+    const arr = Array.isArray(list) ? list.filter(Boolean) : []
+    const byId = new Map()
+    for (let i = 0; i < arr.length; i++) {
+      const s = arr[i]
+      if (s && typeof s.id === "string") byId.set(s.id, s)
+    }
+    // 追溯父链得到“根会话” id；父会话不在已知列表里时以当前节点作为有效根。
+    function rootIdOf(s) {
+      let cur = s
+      let guard = 0
+      while (cur && typeof cur.parentId === "string" && cur.parentId && guard < 64) {
+        const parent = byId.get(cur.parentId)
+        if (!parent) break
+        cur = parent
+        guard++
+      }
+      return cur && typeof cur.id === "string" ? cur.id : s && typeof s.id === "string" ? s.id : ""
+    }
     let alertCount = 0
     let questionCount = 0
     let busyCount = 0
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i]
+    const busyRoots = new Set()
+    for (let i = 0; i < arr.length; i++) {
+      const s = arr[i]
       if (!s) continue
       const st = typeof s.status === "string" ? s.status : ""
       if (st === "waiting-permission") alertCount++
       else if (st === "waiting-question") questionCount++
-      else if (st === "busy" || (st === "" && s.busy === true)) busyCount++
+      else if (st === "busy" || (st === "" && s.busy === true)) {
+        busyCount++
+        busyRoots.add(rootIdOf(s))
+      }
     }
     return {
       alertCount: alertCount,
       questionCount: questionCount,
       busyCount: busyCount,
+      busySessionCount: busyCount,
+      busyRootCount: busyRoots.size > 0 ? busyRoots.size : busyCount,
       activeCount: alertCount + questionCount + busyCount,
     }
   }
@@ -729,7 +759,8 @@ module.exports = plugin.defineWindow(function (ctx) {
     const base = compensateColor(baseHex, bg, mode === "alert" ? CONTRAST_TARGET_ALERT : CONTRAST_TARGET)
     const effect = mode === "alert" ? "alert" : readEffect()
     let layerCount = 1
-    if (effect === "bands") layerCount = clamp(counts.activeCount, 1, BAND_MAX)
+    // 多任务光带按“根会话”活跃数分档（子代理不重复计数）；无父子信息时 busyRootCount 回退为逐条计数
+    if (effect === "bands") layerCount = clamp(counts.busyRootCount || counts.busySessionCount || 1, 1, BAND_MAX)
     return {
       mode: mode,
       base: base,
