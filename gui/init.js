@@ -91,9 +91,7 @@ const SV_H = 200 // 饱和度/明度取色区
 const HUE_W = 300
 const HUE_H = 14 // 色相条
 const PICKER_KNOB = 12 // 取色圈直径
-const SLIDER_W = 220
-const SLIDER_H = 24
-const SLIDER_KNOB = 14 // 设置页滑块轨道与钮
+const SLIDER_W = 220 // 设置页原生滑块宽度
 
 const HUE_STOPS = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"]
 
@@ -864,39 +862,6 @@ module.exports = plugin.defineWindow(function (ctx) {
     return [mk("glow", 1, 1, LOOP_BREATH)]
   }
 
-  /**
-   * 连续滑块：轨道 surface-3、已填充部分 accent、圆形滑块钮。
-   * fx 为当前值在轨道上的比例（0-1）；onDrag 用 e.fx 即时写 store。
-   */
-  function sliderControl(view, key, fx, onDrag) {
-    const f = clamp01(fx)
-    const fillW = Math.max(0, Math.round(f * SLIDER_W))
-    const knobX = Math.round(f * (SLIDER_W - SLIDER_KNOB))
-    return ui.box(
-      {
-        key: key,
-        w: SLIDER_W,
-        h: SLIDER_H,
-        fill: "surface-3",
-        radius: 999,
-        cursor: "pointer",
-        clip: true,
-        onDrag: view.Handler(onDrag),
-      },
-      [
-        ui.box({ key: key + "-fill", pin: { left: 0, top: 0, bottom: 0 }, w: fillW, fill: "accent" }),
-        ui.box({
-          key: key + "-knob",
-          pin: { left: knobX, top: 5 },
-          w: SLIDER_KNOB,
-          h: SLIDER_KNOB,
-          radius: 999,
-          fill: "accent",
-          border: "bg-base",
-        }),
-      ]
-    )
-  }
 
   function resetButton(disabled, onPress) {
     return ui.button({ key: "reset", text: "重置", variant: "ghost", size: "small", disabled: disabled, onPress: onPress })
@@ -945,7 +910,9 @@ module.exports = plugin.defineWindow(function (ctx) {
           const nodes = glowLayerNodes(renderApp, reduced, glowAlpha, flowX)
           return nodes.length ? nodes : null
         })
-        return ui.box({ w: "full", h: "full", key: "glow-layer" }, body ? body : [])
+        // 光晕层加可读 label（按状态）；与红色深浅/脉冲差异互为冗余，屏幕阅读器也能区分
+        const statusLabel = renderApp.mode === "alert" ? "等待权限" : renderApp.mode === "question" ? "等待提问" : "运行中"
+        return ui.box({ w: "full", h: "full", key: "glow-layer", label: "思考光晕：" + statusLabel }, body ? body : [])
       })
     },
   })
@@ -1003,11 +970,23 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
+  /** 亮度控件：contract 1.22 原生 ui.slider（numberValue / committed 事件），删除自绘滑块。 */
   function brightnessControl(view, value) {
     return ui.row({ key: "glow-brightness-controls", gap: 8, align: "center" }, [
-      sliderControl(view, "glow-brightness-slider", value / 100, function (e) {
-        if (typeof e.fx !== "number" || !isFinite(e.fx)) return
-        brightnessStore.Set(Math.round(clamp01(e.fx) * 100))
+      ui.slider({
+        key: "glow-brightness-slider",
+        w: SLIDER_W,
+        value: value,
+        min: 0,
+        max: 100,
+        step: 1,
+        size: "small",
+        help: "亮度 0–100%",
+        onChange: view.Handler(function (e) {
+          const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+          if (!isFinite(n)) return
+          brightnessStore.Set(Math.round(clamp(n, 0, 100)))
+        }),
       }),
       ui.text(value + "%", { key: "glow-brightness-value", tabular: true, size: 12, color: "text-weak", w: 40 }),
       resetButton(value === BRIGHTNESS_DEFAULT, view.Handler(function () {
@@ -1016,11 +995,23 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
+  /** 大小控件：contract 1.22 原生 ui.slider（numberValue / committed 事件），删除自绘滑块。 */
   function sizeControl(view, value) {
     return ui.row({ key: "glow-size-controls", gap: 8, align: "center" }, [
-      sliderControl(view, "glow-size-slider", (value - SIZE_MIN) / (SIZE_MAX - SIZE_MIN), function (e) {
-        if (typeof e.fx !== "number" || !isFinite(e.fx)) return
-        sizeStore.Set(Math.round(SIZE_MIN + clamp01(e.fx) * (SIZE_MAX - SIZE_MIN)))
+      ui.slider({
+        key: "glow-size-slider",
+        w: SLIDER_W,
+        value: value,
+        min: SIZE_MIN,
+        max: SIZE_MAX,
+        step: 1,
+        size: "small",
+        help: "大小 50–150%",
+        onChange: view.Handler(function (e) {
+          const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+          if (!isFinite(n)) return
+          sizeStore.Set(Math.round(clamp(n, SIZE_MIN, SIZE_MAX)))
+        }),
       }),
       ui.text(value + "%", { key: "glow-size-value", tabular: true, size: 12, color: "text-weak", w: 40 }),
       resetButton(value === SIZE_DEFAULT, view.Handler(function () {
@@ -1114,7 +1105,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   function rgbField(label, editor) {
     return ui.col({ key: "picker-rgb-" + label, gap: 4 }, [
       ui.text(label, { key: "picker-rgb-label-" + label, size: 12, color: "text-weak" }),
-      ui.field({ key: "picker-rgb-field-" + label, editor: editor, w: 94 }),
+      ui.field({ key: "picker-rgb-field-" + label, editor: editor, w: 94, label: label + " 分量 0–255" }),
     ])
   }
 
@@ -1139,6 +1130,8 @@ module.exports = plugin.defineWindow(function (ctx) {
             radius: 8,
             clip: true,
             cursor: "crosshair",
+            focusable: true,
+            label: "饱和度 / 明度取色区（可用下方滑块键盘调节）",
             onDrag: view.Handler(function (e) {
               if (typeof e.fx !== "number" || typeof e.fy !== "number" || !isFinite(e.fx) || !isFinite(e.fy)) return
               applyDraftHsv(draft.h, clamp01(e.fx), 1 - clamp01(e.fy))
@@ -1179,6 +1172,8 @@ module.exports = plugin.defineWindow(function (ctx) {
             radius: 999,
             clip: true,
             cursor: "pointer",
+            focusable: true,
+            label: "色相条（可用下方滑块键盘调节）",
             gradient: HUE_STOPS.map(function (c) {
               return ui.hex(c)
             }),
@@ -1201,6 +1196,40 @@ module.exports = plugin.defineWindow(function (ctx) {
             }),
           ]
         )
+
+        // 2.1) 键盘可操作备选：色相 / 饱和度原生滑块（方向键可步进），与取色区 / 色相条保持同步
+        const a11ySliders = ui.col({ key: "picker-sliders", gap: 6, w: SV_W }, [
+          ui.slider({
+            key: "picker-hue-slider",
+            w: "full",
+            value: Math.round(draft.h),
+            min: 0,
+            max: 360,
+            step: 1,
+            size: "small",
+            help: "色相 0–360",
+            onChange: view.Handler(function (e) {
+              const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+              if (!isFinite(n)) return
+              applyDraftHsv(n, draft.s, draft.v)
+            }),
+          }),
+          ui.slider({
+            key: "picker-sat-slider",
+            w: "full",
+            value: Math.round(draft.s * 100),
+            min: 0,
+            max: 100,
+            step: 1,
+            size: "small",
+            help: "饱和度 0–100%",
+            onChange: view.Handler(function (e) {
+              const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+              if (!isFinite(n)) return
+              applyDraftHsv(draft.h, n / 100, draft.v)
+            }),
+          }),
+        ])
 
         // 3) 颜色模型 / 输入区：RGB 标签 + HEX 框 + 红/绿/蓝数字框
         const inputs = ui.col({ key: "picker-inputs", gap: 10, w: SV_W }, [
@@ -1235,7 +1264,10 @@ module.exports = plugin.defineWindow(function (ctx) {
           }),
         ])
 
-        return ui.col({ key: "picker-root", gap: 14, pad: 20, w: SV_W + 40 }, [svArea, hueBar, inputs, actions])
+        return ui.frame(
+          { key: "picker-root", direction: "col", gap: 14, pad: 20, w: SV_W + 40, focusReturn: "glow-pick" },
+          [svArea, hueBar, a11ySliders, inputs, actions]
+        )
       })
     },
     onDismiss: function () {
