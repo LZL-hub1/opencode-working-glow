@@ -1,7 +1,7 @@
 "use strict"
 
 /*
- * opencode-working-glow（思考光晕）v1.3.2 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
+ * opencode-working-glow（思考光晕）v1.3.3 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
  *
  * 插件清单为同目录 plugin.toml（contract 1.22）；本文件是窗口半区入口（CommonJS）：
  *   module.exports = plugin.defineWindow((ctx) => { ... })
@@ -89,12 +89,25 @@ const CONTRAST_TARGET = 3.0 // 普通色 / 浅红的最低对比度
 const CONTRAST_TARGET_ALERT = 3.6 // 告警红目标略高，保证浅色主题下仍比等待提问浅红更深
 const CONTRAST_MID_LUMA = 0.179 // 向黑与向白可获对比度相等处的背景亮度；两方向均可行时按背景明暗选向
 
-// 取色弹窗几何
-const SV_W = 300
+// 取色弹窗几何（Windows / Chrome 风格：左侧预设色板 + 中间 2D 取色区 + 右侧竖向色相条）
+const SV_W = 260
 const SV_H = 200 // 饱和度/明度取色区
-const HUE_W = 300
-const HUE_H = 14 // 色相条
+const HUE_W = 16
+const HUE_H = SV_H // 竖向色相条高度
 const PICKER_KNOB = 12 // 取色圈直径
+const PALETTE_COLS = 3
+const PALETTE_SWATCH = 22
+const PALETTE_GAP = 4
+// 预设色板（3 列 × 5 行，与 Chrome / Windows 取色器一致的常用色）
+const PALETTE = [
+  "#FFFFFF", "#D9D9D9", "#000000",
+  "#FF0000", "#FF8C00", "#FFFF00",
+  "#00FF00", "#008000", "#1F5C1F",
+  "#B0E0E6", "#0000FF", "#000080",
+  "#00FFFF", "#800080", "#FF00FF",
+]
+const PALETTE_W = PALETTE_COLS * PALETTE_SWATCH + (PALETTE_COLS - 1) * PALETTE_GAP
+const PICKER_CONTENT_W = PALETTE_W + 12 + SV_W + 12 + HUE_W
 const SLIDER_W = 220 // 设置页原生滑块宽度
 
 const HUE_STOPS = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"]
@@ -107,7 +120,7 @@ const MESSAGES = {
     "common.resetAll": "全部重置",
     "common.pickColor": "选择颜色…",
     "common.cancel": "取消",
-    "common.done": "完成",
+    "common.done": "确定",
     "glow.title": "思考光晕",
     "glow.description": "调整会话运行时光晕的颜色、亮度、大小、动态效果与告警模式。",
     "glow.color.title": "光晕颜色",
@@ -142,6 +155,12 @@ const MESSAGES = {
     "glow.picker.hue": "色相条（可用下方滑块键盘调节）",
     "glow.picker.hueHelp": "色相 0–360",
     "glow.picker.satHelp": "饱和度 0–100%",
+    "glow.picker.palette": "预设颜色",
+    "glow.picker.eyedropper": "吸管取色",
+    "glow.picker.eyedropperHint": "请在屏幕上点击要取的颜色（右键取消）",
+    "glow.picker.eyedropperUnsupported": "当前环境不支持屏幕取色",
+    "glow.picker.eyedropperCancelled": "未取到颜色",
+    "glow.picker.swatchLabel": "选择颜色 {color}",
     "glow.lang.title": "语言",
     "glow.lang.desc": "设置页、取色弹窗与提示文案的语言；选择“跟随 OpenCode”时随应用语言自动切换。",
     "glow.lang.auto": "跟随 OpenCode",
@@ -157,7 +176,7 @@ const MESSAGES = {
     "common.resetAll": "Reset all",
     "common.pickColor": "Choose color…",
     "common.cancel": "Cancel",
-    "common.done": "Done",
+    "common.done": "OK",
     "glow.title": "Working Glow",
     "glow.description": "Adjust the working glow's color, brightness, size, effect and alert mode.",
     "glow.color.title": "Glow color",
@@ -192,6 +211,12 @@ const MESSAGES = {
     "glow.picker.hue": "Hue bar (keyboard-adjustable via the slider below)",
     "glow.picker.hueHelp": "Hue 0–360",
     "glow.picker.satHelp": "Saturation 0–100%",
+    "glow.picker.palette": "Preset colors",
+    "glow.picker.eyedropper": "Eyedropper",
+    "glow.picker.eyedropperHint": "Click the color on screen (right-click to cancel)",
+    "glow.picker.eyedropperUnsupported": "Screen color picking is not available here",
+    "glow.picker.eyedropperCancelled": "No color picked",
+    "glow.picker.swatchLabel": "Use color {color}",
     "glow.lang.title": "Language",
     "glow.lang.desc": "Language for the settings page, color picker and hints; “Follow OpenCode” tracks the app language.",
     "glow.lang.auto": "Follow OpenCode",
@@ -457,6 +482,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   const I18n = safeService("I18n")
   const Toast = safeService("Toast")
   const Windows = safeService("Windows")
+  const Process = safeService("Process")
 
   const colorStore = Store.Value("color", DEFAULT_COLOR)
   const brightnessStore = Store.Value("brightness", BRIGHTNESS_DEFAULT)
@@ -964,7 +990,121 @@ module.exports = plugin.defineWindow(function (ctx) {
     commitDraft(null)
   }
 
+  // ---- 屏幕吸管（仅用户点击“吸管取色”时启动一次短命 PowerShell：读取下一次鼠标左键处的屏幕像素，右键/超时取消）----
+  const EYEDROPPER_PS = [
+    "$ErrorActionPreference='Stop'",
+    'Add-Type @"',
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public class GlowPickNative {",
+    "  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }",
+    '  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);',
+    '  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);',
+    '  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);',
+    '  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);',
+    '  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);',
+    "}",
+    '"@',
+    "function Down($k) { return (([GlowPickNative]::GetAsyncKeyState($k) -band 0x8000) -ne 0) }",
+    "while (Down 1) { Start-Sleep -Milliseconds 15 }",
+    "$deadline = (Get-Date).AddSeconds(30)",
+    "while ((Get-Date) -lt $deadline) {",
+    "  if (Down 2) { Write-Output 'CANCELLED'; exit 0 }",
+    "  if (Down 1) {",
+    "    $pt = New-Object GlowPickNative+POINT",
+    "    [GlowPickNative]::GetCursorPos([ref]$pt) | Out-Null",
+    "    $dc = [GlowPickNative]::GetDC([IntPtr]::Zero)",
+    "    $c = [GlowPickNative]::GetPixel($dc, $pt.X, $pt.Y)",
+    "    [GlowPickNative]::ReleaseDC([IntPtr]::Zero, $dc) | Out-Null",
+    "    $r = [int]($c -band 0xFF); $g = [int](($c -shr 8) -band 0xFF); $b = [int](($c -shr 16) -band 0xFF)",
+    "    Write-Output ('#{0:X2}{1:X2}{2:X2}' -f $r, $g, $b)",
+    "    exit 0",
+    "  }",
+    "  Start-Sleep -Milliseconds 15",
+    "}",
+    "Write-Output 'TIMEOUT'",
+  ].join("\n")
+
+  let eyedropperArmed = false
+  let eyedropperSeq = 0
+  let eyedropperProc = null
+
+  function cancelEyedropper() {
+    eyedropperSeq++
+    if (eyedropperProc) {
+      try {
+        if (typeof eyedropperProc.Kill === "function") eyedropperProc.Kill()
+      } catch (e) {
+        // 进程已退出则忽略
+      }
+      eyedropperProc = null
+    }
+    if (eyedropperArmed) {
+      eyedropperArmed = false
+      redraw.Fire()
+    }
+  }
+
+  function startEyedropper() {
+    if (eyedropperArmed) {
+      cancelEyedropper()
+      return
+    }
+    if (!Process || typeof Process.Spawn !== "function") {
+      toastInfo(t("glow.picker.eyedropperUnsupported"))
+      return
+    }
+    let proc = null
+    try {
+      proc = Process.Spawn({
+        program: "powershell.exe",
+        args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", EYEDROPPER_PS],
+        timeout: 32,
+      })
+    } catch (e) {
+      toastInfo(t("glow.picker.eyedropperUnsupported"))
+      return
+    }
+    if (!proc) {
+      toastInfo(t("glow.picker.eyedropperUnsupported"))
+      return
+    }
+    eyedropperArmed = true
+    eyedropperProc = proc
+    const seq = ++eyedropperSeq
+    let stdout = ""
+    try {
+      proc.Output.Connect(function (stream, text) {
+        if (stream === "stdout") stdout += String(text)
+      })
+    } catch (e) {
+      // 读不到输出时按未取到处理
+    }
+    toastInfo(t("glow.picker.eyedropperHint"))
+    redraw.Fire()
+    const finish = function () {
+      if (seq !== eyedropperSeq) return
+      eyedropperProc = null
+      eyedropperArmed = false
+      const m = /#[0-9a-fA-F]{6}/.exec(stdout)
+      if (m) {
+        const rgb = parseHex(m[0])
+        if (rgb) applyDraftRgb(rgb, null)
+      } else if (!/CANCELLED/.test(stdout)) {
+        toastInfo(t("glow.picker.eyedropperCancelled"))
+      }
+      redraw.Fire()
+    }
+    try {
+      if (typeof proc.WaitAsync === "function") proc.WaitAsync().then(finish, finish)
+      else finish()
+    } catch (e) {
+      finish()
+    }
+  }
+
   function openPicker() {
+    cancelEyedropper()
     const current = readColor()
     const rgb = parseHex(current) || [255, 138, 0]
     draft = rgbToHsv(rgb[0], rgb[1], rgb[2])
@@ -1013,6 +1153,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   function closePicker(save) {
     if (!pickerOpen) return
     cancelPendingOpen()
+    cancelEyedropper()
     if (save) {
       const hex = typeof previewColor === "string" && parseHex(previewColor) ? previewColor : draftHex()
       colorStore.Set(hex)
@@ -1477,163 +1618,212 @@ module.exports = plugin.defineWindow(function (ctx) {
       id: "glow-color-picker",
       title: t("glow.picker.title"),
       render: function (view) {
-      return view.Memo("glow-picker", redraw.Version(), function () {
-        const hueHex = rgbToHex(hsvToRgb(draft.h, 1, 1))
-        // 选择圈 / 色相钮位置（中心对准，夹紧在区域内）
-        const sx = clamp(Math.round(draft.s * SV_W) - PICKER_KNOB / 2, 0, SV_W - PICKER_KNOB)
-        const sy = clamp(Math.round((1 - draft.v) * SV_H) - PICKER_KNOB / 2, 0, SV_H - PICKER_KNOB)
-        const hx = clamp(Math.round((draft.h / 360) * HUE_W) - PICKER_KNOB / 2, 0, HUE_W - PICKER_KNOB)
+        return view.Memo("glow-picker", redraw.Version(), function () {
+          const hueHex = rgbToHex(hsvToRgb(draft.h, 1, 1))
+          const currentHex = draftHex()
+          // 取色圈 / 色相钮位置（中心对准，夹紧在区域内）
+          const sx = clamp(Math.round(draft.s * SV_W) - PICKER_KNOB / 2, 0, SV_W - PICKER_KNOB)
+          const sy = clamp(Math.round((1 - draft.v) * SV_H) - PICKER_KNOB / 2, 0, SV_H - PICKER_KNOB)
+          const hy = clamp(Math.round((draft.h / 360) * HUE_H) - 2, 0, HUE_H - 4)
 
-        // 1) 2D 饱和度/明度取色区：底色为当前色相纯色，叠白→透明（横向）与透明→黑（纵向）
-        const svArea = ui.box(
-          {
-            key: "picker-sv",
-            w: SV_W,
-            h: SV_H,
-            fill: ui.hex(hueHex),
-            radius: 8,
-            clip: true,
-            cursor: "crosshair",
-            focusable: true,
-            label: t("glow.picker.sv"),
-            onDrag: view.Handler(function (e) {
-              if (typeof e.fx !== "number" || typeof e.fy !== "number" || !isFinite(e.fx) || !isFinite(e.fy)) return
-              applyDraftHsv(draft.h, clamp01(e.fx), 1 - clamp01(e.fy))
-            }),
-          },
-          [
-            ui.box({
-              key: "picker-sv-white",
-              pin: { left: 0, top: 0, right: 0, bottom: 0 },
-              gradient: [ui.hex("#FFFFFFFF"), ui.hex("#FFFFFF00")],
-              angle: 90,
-            }),
-            ui.box({
-              key: "picker-sv-black",
-              pin: { left: 0, top: 0, right: 0, bottom: 0 },
-              gradient: [ui.hex("#00000000"), ui.hex("#000000FF")],
-              angle: 180,
-            }),
-            ui.box({
-              key: "picker-sv-dot",
-              pin: { left: sx, top: sy },
-              w: PICKER_KNOB,
-              h: PICKER_KNOB,
-              radius: 999,
-              border: ui.hex("#FFFFFF"),
-              borderWidth: 2,
-              fill: ui.hex("#00000000"),
-            }),
-          ]
-        )
-
-        // 2) 色相条：红→黄→绿→青→蓝→品红→红
-        const hueBar = ui.box(
-          {
-            key: "picker-hue",
-            w: HUE_W,
-            h: HUE_H,
-            radius: 999,
-            clip: true,
-            cursor: "pointer",
-            focusable: true,
-            label: t("glow.picker.hue"),
-            gradient: HUE_STOPS.map(function (c) {
-              return ui.hex(c)
-            }),
-            angle: 90,
-            onDrag: view.Handler(function (e) {
-              if (typeof e.fx !== "number" || !isFinite(e.fx)) return
-              applyDraftHsv(clamp01(e.fx) * 360, draft.s, draft.v)
-            }),
-          },
-          [
-            ui.box({
-              key: "picker-hue-dot",
-              pin: { left: hx, top: 1 },
-              w: PICKER_KNOB,
-              h: PICKER_KNOB,
-              radius: 999,
-              border: ui.hex("#FFFFFF"),
-              borderWidth: 2,
+          // 1) 2D 饱和度/明度取色区：底色为当前色相纯色，叠白→透明（横向）与透明→黑（纵向）
+          const svArea = ui.box(
+            {
+              key: "picker-sv",
+              w: SV_W,
+              h: SV_H,
               fill: ui.hex(hueHex),
-            }),
-          ]
-        )
+              radius: 6,
+              clip: true,
+              cursor: "crosshair",
+              focusable: true,
+              label: t("glow.picker.sv"),
+              onDrag: view.Handler(function (e) {
+                if (typeof e.fx !== "number" || typeof e.fy !== "number" || !isFinite(e.fx) || !isFinite(e.fy)) return
+                applyDraftHsv(draft.h, clamp01(e.fx), 1 - clamp01(e.fy))
+              }),
+            },
+            [
+              ui.box({
+                key: "picker-sv-white",
+                pin: { left: 0, top: 0, right: 0, bottom: 0 },
+                gradient: [ui.hex("#FFFFFFFF"), ui.hex("#FFFFFF00")],
+                angle: 90,
+              }),
+              ui.box({
+                key: "picker-sv-black",
+                pin: { left: 0, top: 0, right: 0, bottom: 0 },
+                gradient: [ui.hex("#00000000"), ui.hex("#000000FF")],
+                angle: 180,
+              }),
+              ui.box({
+                key: "picker-sv-dot",
+                pin: { left: sx, top: sy },
+                w: PICKER_KNOB,
+                h: PICKER_KNOB,
+                radius: 999,
+                border: ui.hex("#FFFFFF"),
+                borderWidth: 2,
+                fill: ui.hex("#00000000"),
+              }),
+            ]
+          )
 
-        // 2.1) 键盘可操作备选：色相 / 饱和度原生滑块（方向键可步进），与取色区 / 色相条保持同步
-        const a11ySliders = ui.col({ key: "picker-sliders", gap: 6, w: SV_W }, [
-          ui.slider({
-            key: "picker-hue-slider",
-            w: "full",
-            value: Math.round(draft.h),
-            min: 0,
-            max: 360,
-            step: 1,
-            size: "small",
-            help: t("glow.picker.hueHelp"),
-            onChange: view.Handler(function (e) {
-              const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
-              if (!isFinite(n)) return
-              applyDraftHsv(n, draft.s, draft.v)
-            }),
-          }),
-          ui.slider({
-            key: "picker-sat-slider",
-            w: "full",
-            value: Math.round(draft.s * 100),
-            min: 0,
-            max: 100,
-            step: 1,
-            size: "small",
-            help: t("glow.picker.satHelp"),
-            onChange: view.Handler(function (e) {
-              const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
-              if (!isFinite(n)) return
-              applyDraftHsv(draft.h, n / 100, draft.v)
-            }),
-          }),
-        ])
+          // 2) 右侧竖向色相条：上红 → 黄 → 绿 → 青 → 蓝 → 品红 → 下红
+          const hueBar = ui.box(
+            {
+              key: "picker-hue",
+              w: HUE_W,
+              h: HUE_H,
+              radius: 6,
+              clip: true,
+              cursor: "pointer",
+              focusable: true,
+              label: t("glow.picker.hue"),
+              gradient: HUE_STOPS.map(function (c) {
+                return ui.hex(c)
+              }),
+              angle: 180,
+              onDrag: view.Handler(function (e) {
+                if (typeof e.fy !== "number" || !isFinite(e.fy)) return
+                applyDraftHsv(clamp01(e.fy) * 360, draft.s, draft.v)
+              }),
+            },
+            [
+              ui.box({
+                key: "picker-hue-dot",
+                pin: { left: 0, right: 0, top: hy },
+                h: 4,
+                radius: 2,
+                fill: ui.hex("#FFFFFFFF"),
+                border: ui.hex("#00000080"),
+                borderWidth: 1,
+              }),
+            ]
+          )
 
-        // 3) 颜色模型 / 输入区：RGB 标签 + HEX 框 + 红/绿/蓝数字框
-        const inputs = ui.col({ key: "picker-inputs", gap: 10, w: SV_W }, [
-          ui.row({ key: "picker-hex-row", gap: 8, align: "center" }, [
-            ui.text(t("glow.picker.rgb"), { key: "picker-model-label", size: 12, color: "text-weak" }),
-            ui.field({ key: "picker-hex-field", editor: hexEditor, placeholder: "#RRGGBB", mono: true, w: 120, label: t("glow.picker.hex") }),
-          ]),
-          ui.row({ key: "picker-rgb-row", gap: 8 }, [
-            rgbField(t("glow.picker.red"), redEditor),
-            rgbField(t("glow.picker.green"), greenEditor),
-            rgbField(t("glow.picker.blue"), blueEditor),
-          ]),
-        ])
-
-        // 4) 底部按钮行（靠右）
-        const actions = ui.row({ key: "picker-actions", gap: 8, justify: "end", w: SV_W }, [
-          ui.button({
-            key: "picker-cancel",
-            text: t("common.cancel"),
-            variant: "neutral",
-            onPress: view.Handler(function () {
-              closePicker(false)
+          // 3) 左侧预设色板（3 列 × 5 行）+ 屏幕吸管按钮
+          const swatchNodes = []
+          for (let i = 0; i < PALETTE.length; i++) {
+            const swHex = PALETTE[i]
+            const swRgb = parseHex(swHex)
+            swatchNodes.push(
+              ui.box({
+                key: "picker-swatch-" + i,
+                w: PALETTE_SWATCH,
+                h: PALETTE_SWATCH,
+                radius: 3,
+                fill: ui.hex(swHex),
+                border: currentHex === swHex ? "text-strong" : "border-weak",
+                borderWidth: currentHex === swHex ? 2 : 1,
+                cursor: "pointer",
+                focusable: true,
+                label: t("glow.picker.swatchLabel", { color: swHex }),
+                onPress: view.Handler(function () {
+                  if (swRgb) applyDraftRgb(swRgb, null)
+                }),
+              })
+            )
+          }
+          const paletteRows = []
+          const rowCount = Math.ceil(PALETTE.length / PALETTE_COLS)
+          for (let r = 0; r < rowCount; r++) {
+            const cells = []
+            for (let c = 0; c < PALETTE_COLS; c++) {
+              const idx = r * PALETTE_COLS + c
+              if (idx < swatchNodes.length) cells.push(swatchNodes[idx])
+            }
+            paletteRows.push(ui.row({ key: "picker-palette-row-" + r, gap: PALETTE_GAP }, cells))
+          }
+          const palette = ui.col({ key: "picker-palette", gap: PALETTE_GAP, w: PALETTE_W }, [
+            ui.col({ key: "picker-palette-grid", gap: PALETTE_GAP, label: t("glow.picker.palette") }, paletteRows),
+            ui.button({
+              key: "picker-eyedropper",
+              text: t("glow.picker.eyedropper"),
+              variant: eyedropperArmed ? "primary" : "neutral",
+              size: "small",
+              onPress: view.Handler(function () {
+                startEyedropper()
+              }),
             }),
-          }),
-          ui.button({
-            key: "picker-done",
-            text: t("common.done"),
-            variant: "primary",
-            onPress: view.Handler(function () {
-              closePicker(true)
-            }),
-          }),
-        ])
+          ])
 
-        return ui.frame(
-          { key: "picker-root", direction: "col", gap: 14, pad: 20, w: SV_W + 40, focusReturn: "glow-pick" },
-          [svArea, hueBar, a11ySliders, inputs, actions]
-        )
-      })
-    },
+          const mainRow = ui.row({ key: "picker-main", gap: 12, align: "start" }, [palette, svArea, hueBar])
+
+          // 4) 颜色输入区：HEX 框 + 红/绿/蓝数字框
+          const inputs = ui.col({ key: "picker-inputs", gap: 10, w: PICKER_CONTENT_W }, [
+            ui.row({ key: "picker-hex-row", gap: 8, align: "center" }, [
+              ui.text(t("glow.picker.rgb"), { key: "picker-model-label", size: 12, color: "text-weak", w: 34 }),
+              ui.field({ key: "picker-hex-field", editor: hexEditor, placeholder: "#RRGGBB", mono: true, w: 160, label: t("glow.picker.hex") }),
+            ]),
+            ui.row({ key: "picker-rgb-row", gap: 8 }, [
+              rgbField(t("glow.picker.red"), redEditor),
+              rgbField(t("glow.picker.green"), greenEditor),
+              rgbField(t("glow.picker.blue"), blueEditor),
+            ]),
+          ])
+
+          // 5) 键盘可操作备选：色相 / 饱和度原生滑块（方向键可步进），与取色区 / 色相条保持同步
+          const sliderHalf = Math.floor((PICKER_CONTENT_W - 12) / 2)
+          const a11ySliders = ui.row({ key: "picker-sliders", gap: 12, w: PICKER_CONTENT_W, align: "center" }, [
+            ui.slider({
+              key: "picker-hue-slider",
+              w: sliderHalf,
+              value: Math.round(draft.h),
+              min: 0,
+              max: 360,
+              step: 1,
+              size: "small",
+              help: t("glow.picker.hueHelp"),
+              onChange: view.Handler(function (e) {
+                const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+                if (!isFinite(n)) return
+                applyDraftHsv(n, draft.s, draft.v)
+              }),
+            }),
+            ui.slider({
+              key: "picker-sat-slider",
+              w: sliderHalf,
+              value: Math.round(draft.s * 100),
+              min: 0,
+              max: 100,
+              step: 1,
+              size: "small",
+              help: t("glow.picker.satHelp"),
+              onChange: view.Handler(function (e) {
+                const n = e && typeof e.numberValue === "number" ? e.numberValue : NaN
+                if (!isFinite(n)) return
+                applyDraftHsv(draft.h, n / 100, draft.v)
+              }),
+            }),
+          ])
+
+          // 6) 底部按钮行（靠右）：确定 / 取消，与经典取色器一致
+          const actions = ui.row({ key: "picker-actions", gap: 8, justify: "end", w: PICKER_CONTENT_W }, [
+            ui.button({
+              key: "picker-done",
+              text: t("common.done"),
+              variant: "primary",
+              onPress: view.Handler(function () {
+                closePicker(true)
+              }),
+            }),
+            ui.button({
+              key: "picker-cancel",
+              text: t("common.cancel"),
+              variant: "neutral",
+              onPress: view.Handler(function () {
+                closePicker(false)
+              }),
+            }),
+          ])
+
+          return ui.frame(
+            { key: "picker-root", direction: "col", gap: 12, pad: 20, w: PICKER_CONTENT_W + 40, focusReturn: "glow-pick" },
+            [mainRow, inputs, a11ySliders, actions]
+          )
+        })
+      },
       onDismiss: function () {
         closePicker(false) // Esc / 点击外部：不写 store；closePicker 自身幂等
       },
@@ -1649,6 +1839,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     forceHide() // 取消淡入淡出任务
     stopFlow() // 取消流光扫描任务
     cancelPendingOpen() // 取消尚未触发的取色弹窗打开
+    cancelEyedropper() // 结束可能仍在等待点击的吸管进程
   })
 })
 // 仅供 tests/ 使用的内部纯函数 / 常量导出（宿主加载时会忽略该附加属性）。

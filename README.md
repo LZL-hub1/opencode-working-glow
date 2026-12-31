@@ -1,8 +1,8 @@
 # opencode-working-glow（思考光晕）
 
-OpenCode Desktop 的 GUI 插件（**v1.3.2**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
+OpenCode Desktop 的 GUI 插件（**v1.3.3**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
 
-自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.2` 已在 **OpenCode Desktop 2.7.0** 上验证。
+自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.3` 已在 **OpenCode Desktop 2.7.0** 上验证。
 
 ## 功能
 
@@ -89,7 +89,7 @@ opencode plugin add <包名或本地路径>
 ## 用法
 
 1. **打开设置页**：设置 → 「思考光晕」（或搜索“光晕 / 颜色 / 亮度 / 大小 / 动态效果 / 告警”）。
-2. **颜色**：点击色块或「选择颜色…」打开取色弹窗。弹窗内拖动 / 输入实时预览（含窗口底部临时光晕）；也可用**色相 / 饱和度滑块**的键盘方向键精确调节；点「完成」保存（成功时 Toast 提示），「取消」或 Esc 放弃。权限等待固定红、等待提问固定浅红 `#FF7A70`，均不跟随此颜色。
+2. **颜色**：点击色块或「选择颜色…」打开仿 Windows / Chrome 风格的取色弹窗：左侧 3×5 **预设色板** + 「吸管取色」，中间 **2D 饱和度/明度取色区**，右侧 **竖向色相条**，下方 **HEX / RGB 输入框**与色相 / 饱和度键盘滑块，底部 **确定 / 取消**。弹窗内拖动、选色板或输入实时预览（含窗口底部临时光晕）；「吸管取色」启动后到屏幕任意位置点左键即可吸取该像素颜色（右键或 Esc 取消，30 秒超时）。点「确定」保存（Toast 提示），「取消」或 Esc 放弃。权限等待固定红、等待提问固定浅红 `#FF7A70`，均不跟随此颜色。
 3. **亮度 / 大小**：原生滑块，拖动即时保存，可用方向键微调；「重置」恢复默认。
 4. **动态效果 / 仅显示告警**：下拉 / 分段选择；「重置」恢复默认；页面底部「全部重置」一键恢复所有设置。
 5. **语言**：设置页顶部「语言」下拉可选 **简体中文 / English / 跟随 OpenCode**，默认简体中文；切换后设置页标题、侧栏导航名、取色弹窗标题与全部正文立即生效。
@@ -116,10 +116,10 @@ opencode plugin add <包名或本地路径>
 
 | 文件 | 用途 |
 |---|---|
-| `gui/plugin.toml` | contract 1.22 插件清单：id / 6 个全局 store 声明，无 capabilities |
+| `gui/plugin.toml` | contract 1.22 插件清单：id / 6 个全局 store 声明，`capabilities = ["process"]`（仅用于吸管取色启动 PowerShell 读取屏幕像素） |
 | `gui/init.js` | 入口（纯 CommonJS）：光晕 slot、会话聚合、效果渲染、淡入淡出、主题补偿、设置页、取色弹窗、i18n |
 | `gui/locales/zh-CN.json`、`gui/locales/en.json` | 中 / 英文本地化文案（与内置回退词典同组 key） |
-| `package.json` | 包名、版本（1.3.2）、`exports` 与 `files`、`test` / `check` 脚本 |
+| `package.json` | 包名、版本（1.3.3）、`exports` 与 `files`、`test` / `check` 脚本 |
 | `tests/` | 无第三方依赖的回归测试（Node 直接运行：`npm test` / `node tests/run.js`） |
 
 > 旧的 `gui-experimental.cjs`（旧 Electron bundle）、`src/gui.ts`、`src/glow-css.ts`（旧 TypeScript + DOM/Solid 源码）已在 1.3.0 移除；2.6.0+ 不再加载旧 Electron bundle。
