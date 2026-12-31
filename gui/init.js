@@ -1,7 +1,7 @@
 "use strict"
 
 /*
- * opencode-working-glow（思考光晕）v1.3.0 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
+ * opencode-working-glow（思考光晕）v1.3.1 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
  *
  * 插件清单为同目录 plugin.toml（contract 1.22）；本文件是窗口半区入口（CommonJS）：
  *   module.exports = plugin.defineWindow((ctx) => { ... })
@@ -15,7 +15,8 @@
  *   - 设置页（设置 › 思考光晕）可调整颜色、亮度（0–100%）、大小（50–150%）与动态效果，
  *     并提供自绘取色弹窗（2D 饱和度/明度取色区 + 色相条 + HEX/RGB 输入框）；
  *   - 按当前主题背景自动做对比度补偿（渲染色与背景对比度 ≥3:1，store 保存值不变）；
- *   - 四个全局 store（color / brightness / size / effect）由宿主自动持久化（SQLite）。
+ *   - 六个全局 store（color / brightness / size / effect / alertOnly / lang）由宿主自动持久化（SQLite）。
+ *   - 界面语言可选：简体中文（默认）/ English / 跟随 OpenCode，切换后实时生效。
  *
  * 约束：只 require("@opencode/plugin") 与 require("@opencode/ui")；render 全部同步；
  * 无 DOM、无浏览器定时器 API、无网络/进程能力；所有颜色均为合法 #RRGGBB / #RRGGBBAA。
@@ -40,6 +41,9 @@ const SIZE_MAX = 150
 
 const EFFECT_DEFAULT = "breath" // 动态效果默认值
 const EFFECT_VALUES = ["breath", "flow", "bands"] // 合法动态效果
+
+const LANG_DEFAULT = "zh-CN" // 界面语言默认值：简体中文（不跟随宿主，避免宿主为英文时默认显示英文）
+const LANG_VALUES = ["zh-CN", "en", "auto"] // zh-CN / en / auto（跟随 OpenCode 应用语言）
 
 // 渐变基线透明度（从底到顶 4 个色标）。较 v1.2.0 降低了最强调的底边两档（最贴近输入框 / 状态栏），
 // 配合基础高度从 140 → 100，避免明显盖住底部输入框与状态栏。
@@ -138,9 +142,15 @@ const MESSAGES = {
     "glow.picker.hue": "色相条（可用下方滑块键盘调节）",
     "glow.picker.hueHelp": "色相 0–360",
     "glow.picker.satHelp": "饱和度 0–100%",
+    "glow.lang.title": "语言",
+    "glow.lang.desc": "设置页、取色弹窗与提示文案的语言；选择“跟随 OpenCode”时随应用语言自动切换。",
+    "glow.lang.auto": "跟随 OpenCode",
+    "glow.lang.zh": "简体中文",
+    "glow.lang.en": "English",
     "glow.status.running": "运行中",
     "glow.status.permission": "等待权限",
     "glow.status.question": "等待提问",
+    "glow.status.label": "思考光晕：{status}",
   },
   en: {
     "common.reset": "Reset",
@@ -182,9 +192,15 @@ const MESSAGES = {
     "glow.picker.hue": "Hue bar (keyboard-adjustable via the slider below)",
     "glow.picker.hueHelp": "Hue 0–360",
     "glow.picker.satHelp": "Saturation 0–100%",
+    "glow.lang.title": "Language",
+    "glow.lang.desc": "Language for the settings page, color picker and hints; “Follow OpenCode” tracks the app language.",
+    "glow.lang.auto": "Follow OpenCode",
+    "glow.lang.zh": "简体中文",
+    "glow.lang.en": "English",
     "glow.status.running": "Running",
     "glow.status.permission": "Waiting for permission",
     "glow.status.question": "Waiting for answer",
+    "glow.status.label": "Working Glow: {status}",
   },
 }
 
@@ -447,6 +463,13 @@ module.exports = plugin.defineWindow(function (ctx) {
   const sizeStore = Store.Value("size", SIZE_DEFAULT)
   const effectStore = Store.Value("effect", EFFECT_DEFAULT)
   const alertOnlyStore = Store.Value("alertOnly", 0) // 0=正常；1=只显示权限/提问告警
+  const langStore = Store.Value("lang", LANG_DEFAULT) // zh-CN / en / auto
+
+  /** 语言偏好读取：仅接受 zh-CN / en / auto，非法/缺失回退默认简体中文。 */
+  function readLang() {
+    const raw = langStore.Get()
+    return typeof raw === "string" && LANG_VALUES.indexOf(raw) >= 0 ? raw : LANG_DEFAULT
+  }
 
   // 插件自己的重绘信号：所有界面改动都 Fire 它，渲染用 redraw.Version() 做 memo 版本。
   const redraw = ctx.CreateSignal()
@@ -470,7 +493,14 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
   function refreshLocale() {
     try {
-      if (I18n && typeof I18n.Locale === "function") locale = normLocale(localeId(I18n.Locale()))
+      const pref = readLang()
+      if (pref === "auto") {
+        // 跟随 OpenCode 应用语言（取不到时保持中文）
+        if (I18n && typeof I18n.Locale === "function") locale = normLocale(localeId(I18n.Locale()))
+      } else {
+        // 用户明确选择的语言，不受宿主语言影响
+        locale = normLocale(pref)
+      }
     } catch (e) {
       // 保持当前 locale
     }
@@ -478,7 +508,9 @@ module.exports = plugin.defineWindow(function (ctx) {
   refreshLocale()
   function t(key, params) {
     let out = null
-    if (I18n && typeof I18n.T === "function") {
+    const pref = readLang()
+    if (pref === "auto" && I18n && typeof I18n.T === "function") {
+      // 仅“跟随 OpenCode”时优先用宿主 I18n；显式选语言时始终用插件内置词典，避免被宿主语言覆盖
       try {
         const r = I18n.T(key, params)
         if (typeof r === "string" && r && r !== key) out = r
@@ -542,6 +574,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   connect(I18n && I18n.Changed, function () {
     refreshLocale()
     redraw.Fire()
+    refreshRegistrations()
   })
   connect(colorStore.Changed, function () {
     redraw.Fire()
@@ -557,6 +590,11 @@ module.exports = plugin.defineWindow(function (ctx) {
   })
   connect(alertOnlyStore.Changed, function () {
     redraw.Fire()
+  })
+  connect(langStore.Changed, function () {
+    refreshLocale()
+    redraw.Fire()
+    refreshRegistrations()
   })
   connect(Sessions.Changed, function () {
     redraw.Fire()
@@ -1123,7 +1161,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         // 光晕层加可读 label（按状态）；与红色深浅/脉冲差异互为冗余，屏幕阅读器也能区分
         const statusKey = renderApp.mode === "alert" ? "glow.status.permission" : renderApp.mode === "question" ? "glow.status.question" : "glow.status.running"
         const statusLabel = t(statusKey)
-        return ui.box({ w: "full", h: "full", key: "glow-layer", label: "思考光晕：" + statusLabel }, body ? body : [])
+        return ui.box({ w: "full", h: "full", key: "glow-layer", label: t("glow.status.label", { status: statusLabel }) }, body ? body : [])
       })
     },
   })
@@ -1274,65 +1312,112 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
-  /** 全部重置：颜色 / 亮度 / 大小 / 效果 / 仅告警 全部恢复默认，并轻量 Toast 提示。 */
+  /** 语言行控件：ui.select（跟随 OpenCode / 简体中文 / English）+ 重置按钮。 */
+  function languageControl(view, value) {
+    return ui.row({ key: "glow-lang-controls", gap: 8, align: "center" }, [
+      ui.select({
+        key: "glow-lang-select",
+        value: value,
+        options: [
+          { value: "auto", label: t("glow.lang.auto") },
+          { value: "zh-CN", label: t("glow.lang.zh") },
+          { value: "en", label: t("glow.lang.en") },
+        ],
+        onChange: view.Handler(function (e) {
+          const v = e && typeof e.value === "string" ? e.value : ""
+          if (LANG_VALUES.indexOf(v) >= 0) langStore.Set(v)
+        }),
+      }),
+      resetButton(value === LANG_DEFAULT, view.Handler(function () {
+        langStore.Set(LANG_DEFAULT)
+      })),
+    ])
+  }
+
+  // 设置页 / 取色弹窗注册句柄：语言切换时需要撤销旧注册再用新语言重新注册，
+  // 否则宿主侧缓存的页面标题、导航标签与弹窗标题会停留在启动时的语言。
+  let settingsPageHandle = null
+  let dialogHandle = null
+
+  /** 重新注册设置页与取色弹窗（先 Withdraw 旧句柄，再按当前语言注册）。 */
+  function refreshRegistrations() {
+    registerSettingsPage()
+    registerDialog()
+  }
+
+  function registerSettingsPage() {
+    if (settingsPageHandle && typeof settingsPageHandle.Withdraw === "function") {
+      try {
+        settingsPageHandle.Withdraw()
+      } catch (e) {
+        // 旧句柄已失效则忽略
+      }
+    }
+    settingsPageHandle = ctx.AddSettingsPage({
+      id: "working-glow",
+      title: t("glow.title"),
+      description: t("glow.description"),
+      render: function (view) {
+        return view.Memo("glow-settings", redraw.Version(), function () {
+          const stored = readColor()
+          const bright = readBrightness()
+          const sz = readSize()
+          const effect = readEffect()
+          const base = previewBase(stored)
+          return ui.col({ key: "glow-settings-root", gap: 16, w: "full", maxW: 720 }, [
+            previewCard(view, base, bright, sz, effect, !!view.reducedMotion),
+            ui.text(t("glow.preview.hint"), { key: "glow-preview-hint", size: 12, color: "text-weak" }),
+            ui.settingsList({ key: "glow-settings-list", w: "full" }, [
+              ui.settingsRow(
+                { id: "glow-lang", title: t("glow.lang.title"), description: t("glow.lang.desc") },
+                languageControl(view, readLang())
+              ),
+              ui.settingsRow(
+                { id: "glow-color", title: t("glow.color.title"), description: t("glow.color.desc") },
+                colorControl(view, stored)
+              ),
+              ui.settingsRow(
+                { id: "glow-brightness", title: t("glow.brightness.title"), description: t("glow.brightness.desc") },
+                brightnessControl(view, bright)
+              ),
+              ui.settingsRow(
+                { id: "glow-size", title: t("glow.size.title"), description: t("glow.size.desc") },
+                sizeControl(view, sz)
+              ),
+              ui.settingsRow(
+                { id: "glow-effect", title: t("glow.effect.title"), description: t("glow.effect.desc") },
+                effectControl(view, effect)
+              ),
+              ui.settingsRow(
+                { id: "glow-alertonly", title: t("glow.alertOnly.title"), description: t("glow.alertOnly.desc") },
+                alertOnlyControl(view, readAlertOnly())
+              ),
+            ]),
+            ui.row({ key: "glow-reset-all-row", justify: "end", w: "full" }, [
+              ui.button({
+                key: "glow-reset-all",
+                text: t("common.resetAll"),
+                variant: "neutral",
+                size: "small",
+                onPress: view.Handler(resetAllSettings),
+              }),
+            ]),
+          ])
+        })
+      },
+    })
+  }
+
+  /** 全部重置：颜色 / 亮度 / 大小 / 效果 / 仅告警 / 语言 全部恢复默认，并轻量 Toast 提示。 */
   function resetAllSettings() {
     colorStore.Set(DEFAULT_COLOR)
     brightnessStore.Set(BRIGHTNESS_DEFAULT)
     sizeStore.Set(SIZE_DEFAULT)
     effectStore.Set(EFFECT_DEFAULT)
     alertOnlyStore.Set(0)
+    langStore.Set(LANG_DEFAULT)
     toastInfo(t("glow.settings.resetDone"))
   }
-
-  ctx.AddSettingsPage({
-    id: "working-glow",
-    title: t("glow.title"),
-    description: t("glow.description"),
-    render: function (view) {
-      return view.Memo("glow-settings", redraw.Version(), function () {
-        const stored = readColor()
-        const bright = readBrightness()
-        const sz = readSize()
-        const effect = readEffect()
-        const base = previewBase(stored)
-        return ui.col({ key: "glow-settings-root", gap: 16, w: "full", maxW: 720 }, [
-          previewCard(view, base, bright, sz, effect, !!view.reducedMotion),
-          ui.text(t("glow.preview.hint"), { key: "glow-preview-hint", size: 12, color: "text-weak" }),
-          ui.settingsList({ key: "glow-settings-list", w: "full" }, [
-            ui.settingsRow(
-              { id: "glow-color", title: t("glow.color.title"), description: t("glow.color.desc") },
-              colorControl(view, stored)
-            ),
-            ui.settingsRow(
-              { id: "glow-brightness", title: t("glow.brightness.title"), description: t("glow.brightness.desc") },
-              brightnessControl(view, bright)
-            ),
-            ui.settingsRow(
-              { id: "glow-size", title: t("glow.size.title"), description: t("glow.size.desc") },
-              sizeControl(view, sz)
-            ),
-            ui.settingsRow(
-              { id: "glow-effect", title: t("glow.effect.title"), description: t("glow.effect.desc") },
-              effectControl(view, effect)
-            ),
-            ui.settingsRow(
-              { id: "glow-alertonly", title: t("glow.alertOnly.title"), description: t("glow.alertOnly.desc") },
-              alertOnlyControl(view, readAlertOnly())
-            ),
-          ]),
-          ui.row({ key: "glow-reset-all-row", justify: "end", w: "full" }, [
-            ui.button({
-              key: "glow-reset-all",
-              text: t("common.resetAll"),
-              variant: "neutral",
-              size: "small",
-              onPress: view.Handler(resetAllSettings),
-            }),
-          ]),
-        ])
-      })
-    },
-  })
 
   // ---- 自绘取色弹窗 ----
 
@@ -1343,10 +1428,18 @@ module.exports = plugin.defineWindow(function (ctx) {
     ])
   }
 
-  ctx.AddDialog({
-    id: "glow-color-picker",
-    title: t("glow.picker.title"),
-    render: function (view) {
+  function registerDialog() {
+    if (dialogHandle && typeof dialogHandle.Withdraw === "function") {
+      try {
+        dialogHandle.Withdraw()
+      } catch (e) {
+        // 旧句柄已失效则忽略
+      }
+    }
+    dialogHandle = ctx.AddDialog({
+      id: "glow-color-picker",
+      title: t("glow.picker.title"),
+      render: function (view) {
       return view.Memo("glow-picker", redraw.Version(), function () {
         const hueHex = rgbToHex(hsvToRgb(draft.h, 1, 1))
         // 选择圈 / 色相钮位置（中心对准，夹紧在区域内）
@@ -1504,10 +1597,15 @@ module.exports = plugin.defineWindow(function (ctx) {
         )
       })
     },
-    onDismiss: function () {
-      closePicker(false) // Esc / 点击外部：不写 store；closePicker 自身幂等
-    },
-  })
+      onDismiss: function () {
+        closePicker(false) // Esc / 点击外部：不写 store；closePicker 自身幂等
+      },
+    })
+  }
+
+  // 首次注册（语言切换时由 refreshRegistrations 重新注册）
+  registerSettingsPage()
+  registerDialog()
 
   // ---- 卸载/重载/禁用/关窗清理：取消全部挂起的宿主任务，保证零残留 ----
   connect(ctx.Disposing, function () {

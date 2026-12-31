@@ -3,7 +3,7 @@
 
 id = "opencode-working-glow"
 name = "思考光晕"
-version = "1.3.0"
+version = "1.3.1"
 contract = "1.22"
 description = "当前窗口任意会话（含后台）运行时在窗口底部显示思考光晕：权限等待红色脉冲、提问等待浅红，支持呼吸/流光/多光带动态效果，可在设置页调整颜色、亮度、大小与效果。"
 license = "MIT"
@@ -31,4 +31,9 @@ scope = "global"
 # alertOnly：1 表示只显示权限/提问告警，隐藏普通运行光晕；0（默认）保持原行为
 [[stores]]
 name = "alertOnly"
+scope = "global"
+
+# lang：界面语言。"zh-CN"（默认）/ "en" / "auto"（跟随 OpenCode 应用语言）
+[[stores]]
+name = "lang"
 scope = "global"

@@ -38,7 +38,13 @@
   "glow.picker.hue": "Hue bar (keyboard-adjustable via the slider below)",
   "glow.picker.hueHelp": "Hue 0–360",
   "glow.picker.satHelp": "Saturation 0–100%",
+  "glow.lang.title": "Language",
+  "glow.lang.desc": "Language for the settings page, color picker and hints; “Follow OpenCode” tracks the app language.",
+  "glow.lang.auto": "Follow OpenCode",
+  "glow.lang.zh": "简体中文",
+  "glow.lang.en": "English",
   "glow.status.running": "Running",
   "glow.status.permission": "Waiting for permission",
-  "glow.status.question": "Waiting for answer"
+  "glow.status.question": "Waiting for answer",
+  "glow.status.label": "Working Glow: {status}"
 }

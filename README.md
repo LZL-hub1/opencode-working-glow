@@ -1,8 +1,8 @@
 # opencode-working-glow（思考光晕）
 
-OpenCode Desktop 的 GUI 插件（**v1.3.0**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
+OpenCode Desktop 的 GUI 插件（**v1.3.1**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
 
-自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.0` 已在 **OpenCode Desktop 2.7.0** 上验证。
+自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.1` 已在 **OpenCode Desktop 2.7.0** 上验证。
 
 ## 功能
 
@@ -13,7 +13,7 @@ OpenCode Desktop 的 GUI 插件（**v1.3.0**，contract 1.22）：**当前窗口
 - **淡入淡出**：首个任务开始（含取色预览出现）时约 0.24 秒淡入；最后一个任务结束 / 暂停 / 出错时淡出完成后卸载；淡出期间沿用淡出开始时的外观快照（红色不会跳成橙色），淡出中途再次活跃则从当前透明度反向淡入。
 - **主题自适应**：按当前主题背景（`Theme.Resolve("bg-base")`）自动做对比度补偿——渲染色与背景对比度不足 3:1 时保持色相只调明度，补偿方向按**可达到的最大对比度**选择，任意 sRGB 背景下均可达到目标；**store 中保存的颜色值绝不改动**。
 - **无障碍**：亮度 / 大小使用 contract 1.22 原生 `ui.slider`（`numberValue` / `committed` 事件），支持键盘方向键；取色弹窗根节点用 `ui.frame` + `focusReturn`，关闭后焦点回到触发按钮；取色区 / 色相条除鼠标拖动外，还提供**色相 / 饱和度原生滑块**作为键盘可操作备选；光晕层按状态给出可读 `label`（运行中 / 等待权限 / 等待提问），权限与提问除红色深浅差异外，还有脉冲差异与文案冗余提示。
-- **国际化（i18n）**：`gui/locales/zh-CN.json`、`gui/locales/en.json`；通过 `I18n` 服务（`I18n.T(key)` / `I18n.Changed`）取文案，取不到服务或缺失 key 时回退内置中文，再回退 key 本身，不会崩溃。
+- **界面语言可选（i18n）**：设置页「语言」下拉可选 **简体中文（默认）/ English / 跟随 OpenCode**，切换后页面标题、导航项、弹窗与正文立即更新（无需重启）。文案在 `gui/locales/zh-CN.json`、`gui/locales/en.json` 与内置词典中；仅「跟随 OpenCode」时优先使用宿主 `I18n`，显式选语言时始终使用插件词典，取不到时回退中文，不会崩溃。
 - **性能**：流光位移使用独立的 `flowSignal` 与独立 Memo，每帧只重算流光层，不再每次都 `Sessions.List`；会话计数、外观、主题补偿仅在 store / `Sessions.Changed` / `Theme.Changed` / reducedMotion 变化时刷新。
 - **reducedMotion 降级**：开启减弱动态效果时所有循环动画停用（不传 `loop`、不启动脚本动画），改为静态渐变；显隐与颜色仍按状态正确，光带保留 1/2/3 条静态分档。
 
@@ -40,7 +40,7 @@ OpenCode Desktop 的 GUI 插件（**v1.3.0**，contract 1.22）：**当前窗口
 
 所有循环动画在 `reducedMotion` 时停用；空闲时不保留任何挂起的定时任务。
 
-## 配置键与默认值（5 个全局 store）
+## 配置键与默认值（6 个全局 store）
 
 所有设置保存在插件的全局 store 中（宿主自动持久化到 SQLite，重启 / 重载后保持；v1.1.x / v1.2.x 老用户已保存的值升级后继续生效）：
 
@@ -51,6 +51,7 @@ OpenCode Desktop 的 GUI 插件（**v1.3.0**，contract 1.22）：**当前窗口
 | `size` | number | `100` | 50–150（百分比） | 大小；`size=100` 时光晕高约 **100** 逻辑像素（50%→50，150%→150） |
 | `effect` | string | `"breath"` | `breath` / `flow` / `bands` | 动态效果；非法 / 缺失回退 `breath` |
 | `alertOnly` | number | `0` | 0 / 1 | `1` = 只显示权限 / 提问告警，隐藏普通运行光晕 |
+| `lang` | string | `"zh-CN"` | `zh-CN` / `en` / `auto` | 界面语言；`auto` = 跟随 OpenCode 应用语言；非法 / 缺失回退 `zh-CN` |
 
 - 亮度映射：浅色基线透明度 18% / 11% / 4% / 0，深色 16% / 10% / 3% / 0（从底到顶），各乘以 `brightness/100` 后转 `#RRGGBBAA`。相较旧版降低了底边最强调的两档、基础高度由 140 调为 100，减轻对底部输入框 / 状态栏的染色。
 - 修改均通过 `Store.Value(...).Set(...)` 写入，无需手动保存；设置页「全部重置」恢复全部默认并给出 Toast 提示。
@@ -91,7 +92,7 @@ opencode plugin add <包名或本地路径>
 2. **颜色**：点击色块或「选择颜色…」打开取色弹窗。弹窗内拖动 / 输入实时预览（含窗口底部临时光晕）；也可用**色相 / 饱和度滑块**的键盘方向键精确调节；点「完成」保存（成功时 Toast 提示），「取消」或 Esc 放弃。权限等待固定红、等待提问固定浅红 `#FF7A70`，均不跟随此颜色。
 3. **亮度 / 大小**：原生滑块，拖动即时保存，可用方向键微调；「重置」恢复默认。
 4. **动态效果 / 仅显示告警**：下拉 / 分段选择；「重置」恢复默认；页面底部「全部重置」一键恢复所有设置。
-5. **多语言**：设置页、取色弹窗、状态说明、按钮文案随 OpenCode 语言（中文 / English）切换。
+5. **语言**：设置页顶部「语言」下拉可选 **简体中文 / English / 跟随 OpenCode**，默认简体中文；切换后设置页标题、侧栏导航名、取色弹窗标题与全部正文立即生效。
 
 ## 调度说明
 
@@ -108,17 +109,17 @@ opencode plugin add <包名或本地路径>
 - 让任意会话（可放后台标签页）跑一轮任务：窗口底部约 0.24 秒淡入光晕；触发权限请求：光晕变红快脉冲；有会话等待提问：光晕变浅红；全部结束：淡出消失。
 - 触发一次子代理任务：确认光带条数不因父 / 子会话重复而错误顶满，且子代理等待权限时光晕变红。
 - 开启「仅显示告警」：普通运行不再显示光晕，仅有权限 / 提问时出现。
-- 切换浅色 / 深色主题：颜色自动对比度补偿；修改设置后重启：设置保持（SQLite 持久化）；切换系统语言：文案随之切换。
+- 切换浅色 / 深色主题：颜色自动对比度补偿；修改设置后重启：设置保持（SQLite 持久化）；切换「语言」下拉（简体中文 / English / 跟随 OpenCode）：标题、导航、弹窗与正文立即切换。
 - 开启系统「减弱动态效果」：所有动画停止，静态渐变，显隐与颜色仍正确。
 
 ## 文件
 
 | 文件 | 用途 |
 |---|---|
-| `gui/plugin.toml` | contract 1.22 插件清单：id / 5 个全局 store 声明，无 capabilities |
+| `gui/plugin.toml` | contract 1.22 插件清单：id / 6 个全局 store 声明，无 capabilities |
 | `gui/init.js` | 入口（纯 CommonJS）：光晕 slot、会话聚合、效果渲染、淡入淡出、主题补偿、设置页、取色弹窗、i18n |
 | `gui/locales/zh-CN.json`、`gui/locales/en.json` | 中 / 英文本地化文案（与内置回退词典同组 key） |
-| `package.json` | 包名、版本（1.3.0）、`exports` 与 `files`、`test` / `check` 脚本 |
+| `package.json` | 包名、版本（1.3.1）、`exports` 与 `files`、`test` / `check` 脚本 |
 | `tests/` | 无第三方依赖的回归测试（Node 直接运行：`npm test` / `node tests/run.js`） |
 
 > 旧的 `gui-experimental.cjs`（旧 Electron bundle）、`src/gui.ts`、`src/glow-css.ts`（旧 TypeScript + DOM/Solid 源码）已在 1.3.0 移除；2.6.0+ 不再加载旧 Electron bundle。
