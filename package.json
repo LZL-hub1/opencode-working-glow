@@ -1,6 +1,6 @@
 {
   "name": "opencode-working-glow",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Bottom glow while any session in the OpenCode Desktop window runs (background tabs and subagents included): red pulse while a permission waits, light red while a question waits, with breath/flow/bands effects. GUI-only plugin (contract 1.22: gui/plugin.toml + gui/init.js).",
   "license": "MIT",
   "repository": {

@@ -1,8 +1,8 @@
 # opencode-working-glow（思考光晕）
 
-OpenCode Desktop 的 GUI 插件（**v1.3.1**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
+OpenCode Desktop 的 GUI 插件（**v1.3.2**，contract 1.22）：**当前窗口内任意会话**（包括后台运行、未打开标签页的会话、跨已连接 server、以及子代理 / 后台子会话）任务进行期间，窗口底部始终显示自下而上的光晕；全部任务结束后淡出隐藏。可在 OpenCode 设置页调整颜色、亮度、大小、动态效果与告警模式。
 
-自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.1` 已在 **OpenCode Desktop 2.7.0** 上验证。
+自 v1.1.0 起采用 OpenCode Desktop 2.6.0+ 的**新 GUI 插件格式**，v1.3.0 迁移到 **contract 1.22**：插件目录 `gui/` 下放 `plugin.toml`（清单）+ `init.js`（CommonJS 入口，`module.exports = plugin.defineWindow(...)`），UI 全部用 `ui.*` 声明式节点构建，无 DOM / CSS 注入。版本 `1.3.2` 已在 **OpenCode Desktop 2.7.0** 上验证。
 
 ## 功能
 
@@ -119,7 +119,7 @@ opencode plugin add <包名或本地路径>
 | `gui/plugin.toml` | contract 1.22 插件清单：id / 6 个全局 store 声明，无 capabilities |
 | `gui/init.js` | 入口（纯 CommonJS）：光晕 slot、会话聚合、效果渲染、淡入淡出、主题补偿、设置页、取色弹窗、i18n |
 | `gui/locales/zh-CN.json`、`gui/locales/en.json` | 中 / 英文本地化文案（与内置回退词典同组 key） |
-| `package.json` | 包名、版本（1.3.1）、`exports` 与 `files`、`test` / `check` 脚本 |
+| `package.json` | 包名、版本（1.3.2）、`exports` 与 `files`、`test` / `check` 脚本 |
 | `tests/` | 无第三方依赖的回归测试（Node 直接运行：`npm test` / `node tests/run.js`） |
 
 > 旧的 `gui-experimental.cjs`（旧 Electron bundle）、`src/gui.ts`、`src/glow-css.ts`（旧 TypeScript + DOM/Solid 源码）已在 1.3.0 移除；2.6.0+ 不再加载旧 Electron bundle。

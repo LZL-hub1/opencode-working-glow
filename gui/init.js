@@ -1,7 +1,7 @@
 "use strict"
 
 /*
- * opencode-working-glow（思考光晕）v1.3.1 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
+ * opencode-working-glow（思考光晕）v1.3.2 — OpenCode Desktop 2.6.4+ 新 GUI 插件格式
  *
  * 插件清单为同目录 plugin.toml（contract 1.22）；本文件是窗口半区入口（CommonJS）：
  *   module.exports = plugin.defineWindow((ctx) => { ... })
@@ -905,6 +905,8 @@ module.exports = plugin.defineWindow(function (ctx) {
   // ---- 取色弹窗状态（草稿不写 store，点「完成」才提交）----
 
   let pickerOpen = false
+  let pickerOpenSeq = 0 // 递增序号：使已取消的延迟打开失效
+  let pickerOpenHandle = null // 延迟打开弹窗的宿主 task.delay 句柄
   let previewColor = null // 草稿色 "#RRGGBB"；弹窗打开期间用于实时预览
   let draft = { h: 0, s: 1, v: 1 } // 草稿 HSV
   let syncingInputs = false // 同步回写输入框时置位，防止 Editor.Changed 递归
@@ -970,12 +972,47 @@ module.exports = plugin.defineWindow(function (ctx) {
     pickerOpen = true
     syncInputs(null)
     redraw.Fire()
-    Dialog.Open("glow-color-picker")
+    // 延迟到下一帧再 Dialog.Open：点击「选择颜色…」/ 色块时，若同步打开弹窗，
+    // 本次点击的抬起 / click 事件可能立即落到弹窗遮罩上触发 onDismiss，
+    // 表现为取色器“一闪而过 / 打不开”。延迟约 60ms 可避开这次事件。
+    cancelPendingOpen()
+    const seq = ++pickerOpenSeq
+    const doOpen = function () {
+      if (!pickerOpen || seq !== pickerOpenSeq) return
+      try {
+        Dialog.Open("glow-color-picker")
+      } catch (e) {
+        // 打开失败时保持预览态，不崩溃
+      }
+    }
+    if (taskAvailable()) {
+      pickerOpenHandle = hostDelay(0.06, function () {
+        pickerOpenHandle = null
+        doOpen()
+      })
+      if (!pickerOpenHandle) doOpen() // 宿主 task 不可用时同步回退
+    } else {
+      doOpen()
+    }
+  }
+
+  /** 取消尚未触发的延迟打开。 */
+  function cancelPendingOpen() {
+    pickerOpenSeq++
+    if (pickerOpenHandle) {
+      try {
+        if (typeof task !== "undefined" && task && typeof task.cancel === "function") task.cancel(pickerOpenHandle)
+      } catch (e) {
+        // 句柄已失效时忽略
+      }
+      pickerOpenHandle = null
+    }
   }
 
   /** 关闭弹窗；save 为 true 时把草稿写入 store。幂等：未打开时直接返回。 */
   function closePicker(save) {
     if (!pickerOpen) return
+    cancelPendingOpen()
     if (save) {
       const hex = typeof previewColor === "string" && parseHex(previewColor) ? previewColor : draftHex()
       colorStore.Set(hex)
@@ -1611,6 +1648,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   connect(ctx.Disposing, function () {
     forceHide() // 取消淡入淡出任务
     stopFlow() // 取消流光扫描任务
+    cancelPendingOpen() // 取消尚未触发的取色弹窗打开
   })
 })
 // 仅供 tests/ 使用的内部纯函数 / 常量导出（宿主加载时会忽略该附加属性）。
